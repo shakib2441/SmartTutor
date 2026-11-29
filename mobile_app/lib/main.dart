@@ -157,6 +157,7 @@ class Tutor {
       reviewCount: _asInt(json['review_count']) ?? 0,
       isAvailable: _asBool(json['is_available']),
       classLevel: _asText(json['class_level']),
+      mode: _asText(json['teaching_mode']),
       education: _asText(json['education']),
       introVideoUrl: _asText(json['intro_video_url']),
       experienceYears: _asInt(json['experience_years']),
@@ -355,7 +356,7 @@ class TutorQuery {
 
   /// Identifies the request this query sends to the API (used to skip duplicates).
   String get requestKey =>
-      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$feeMin|$feeMax|$minRating|$sort|$page|$pageSize';
+      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$mode|$feeMin|$feeMax|$minRating|$sort|$page|$pageSize';
 
   /// Filters set in the filter sheet (subject, keyword and sort are separate controls).
   int get activeFilterCount =>
@@ -455,6 +456,11 @@ const subjects = [
 ];
 const grades = ['Class 6-8', 'SSC', 'HSC', 'O Level', 'A Level', 'University'];
 const teachingModes = ['Home', 'Online', 'Both'];
+const teachingModeFilterOptions = {
+  'Online': 'online',
+  'Offline': 'offline',
+  'Both': 'both',
+};
 
 /// Class levels offered in the filter sheet. These are sent to the API as-is,
 /// so they must match the `class_level` values stored in PostgreSQL
@@ -1267,7 +1273,23 @@ class MockTutorService implements TutorService {
       }
       if (q.subject != null && !t.subjects.contains(q.subject)) return false;
       if (q.area != null && t.area != q.area) return false;
-      if (q.mode != null && t.mode != q.mode && t.mode != 'Both') return false;
+      if (q.mode != null) {
+        final tutorMode = t.mode?.trim().toLowerCase();
+        final matchesMode = switch (q.mode) {
+          'online' => tutorMode == 'online' || tutorMode == 'both',
+          'offline' =>
+            tutorMode == 'home' ||
+                tutorMode == 'offline' ||
+                tutorMode == 'both',
+          'both' =>
+            tutorMode == 'online' ||
+                tutorMode == 'home' ||
+                tutorMode == 'offline' ||
+                tutorMode == 'both',
+          _ => false,
+        };
+        if (!matchesMode) return false;
+      }
       if (t.monthlyFee < q.feeMin || t.monthlyFee > q.feeMax) return false;
       if (t.rating < q.minRating) return false;
       if (q.maxDistanceKm != null && (t.distanceKm ?? 0) > q.maxDistanceKm!) {
@@ -1675,6 +1697,7 @@ class ApiTutorService implements TutorService {
     classLevel: q.classLevel,
     subject: q.subject,
     location: q.area,
+    mode: q.mode,
     minFee: q.feeMin,
     maxFee: q.feeMax,
     minRating: q.minRating > 0 ? q.minRating : null,
@@ -1885,6 +1908,7 @@ class ApiTutorService implements TutorService {
     String? classLevel,
     String? subject,
     String? location,
+    String? mode,
     int minFee = TutorQuery.feeFloor,
     int maxFee = TutorQuery.feeCeil,
     double? minRating,
@@ -1909,6 +1933,7 @@ class ApiTutorService implements TutorService {
       'class_level': ?cl,
       'subject': ?sub,
       'location': ?loc,
+      'mode': ?mode,
       'min_fee': '$minFee',
       'max_fee': '$maxFee',
       'min_rating': ?rating,
@@ -4613,7 +4638,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                     ),
                     const SizedBox(height: 16),
                     const DemoBanner(
-                      'Distance, mode and verified filters are not supported by the server yet, so they are switched off for now.',
+                      'Distance and verified filters are not supported by the server yet, so they are switched off for now.',
                     ),
                     const SizedBox(height: 12),
                     Opacity(
@@ -4643,26 +4668,28 @@ class _FilterSheetState extends State<_FilterSheet> {
                                     v >= TutorQuery.distanceAny ? null : v,
                               ),
                             ),
-                            const Text(
-                              'Teaching mode',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              children: [
-                                for (final m in ['Home', 'Online'])
-                                  ChoiceChip(
-                                    label: Text(m),
-                                    selected: d.mode == m,
-                                    onSelected: (s) =>
-                                        setState(() => d.mode = s ? m : null),
-                                  ),
-                              ],
-                            ),
                           ],
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Teaching mode',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final entry in teachingModeFilterOptions.entries)
+                          ChoiceChip(
+                            label: Text(entry.key),
+                            selected: d.mode == entry.value,
+                            onSelected: (selected) => setState(
+                              () => d.mode = selected ? entry.value : null,
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -4864,6 +4891,12 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   List<Widget> _activeChips() {
+    final modeLabel = switch (_q.mode) {
+      'online' => 'Online',
+      'offline' => 'Offline',
+      'both' => 'Both',
+      _ => _q.mode,
+    };
     Widget chip(String label, VoidCallback onDelete) => Padding(
       padding: const EdgeInsets.only(right: 8),
       child: InputChip(
@@ -4878,7 +4911,7 @@ class _SearchScreenState extends State<SearchScreen> {
       if (_q.classLevel != null)
         chip(_q.classLevel!, () => _apply((q) => q.classLevel = null)),
       if (_q.mode != null)
-        chip('${_q.mode} lessons', () => _apply((q) => q.mode = null)),
+        chip('$modeLabel lessons', () => _apply((q) => q.mode = null)),
       if (_q.hasFee)
         chip(
           '${formatTaka(_q.feeMin)} - ${formatTaka(_q.feeMax)}',

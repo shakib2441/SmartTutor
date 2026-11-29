@@ -132,14 +132,15 @@ app.get('/api/tutors', async (req, res) => {
             max_fee,
             min_rating,
             sort = 'rating_desc',
+            mode: requestedMode,
             page = '1',
             limit = '10',
         } = req.query;
 
         const sortOrders = new Map([
-            ['rating_desc', 'rating DESC, id ASC'],
-            ['fee_asc', 'monthly_fee ASC, id ASC'],
-            ['fee_desc', 'monthly_fee DESC, id ASC'],
+            ['rating_desc', 't.rating DESC, t.id ASC'],
+            ['fee_asc', 't.monthly_fee ASC, t.id ASC'],
+            ['fee_desc', 't.monthly_fee DESC, t.id ASC'],
         ]);
         const orderBy =
             typeof sort === 'string' ? sortOrders.get(sort) : undefined;
@@ -148,6 +149,25 @@ app.get('/api/tutors', async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: 'sort must be rating_desc, fee_asc, or fee_desc',
+            });
+        }
+
+        const modeValuesByFilter = new Map([
+            ['online', ['online', 'both']],
+            ['offline', ['home', 'offline', 'both']],
+            ['both', ['online', 'home', 'offline', 'both']],
+        ]);
+        const mode =
+            typeof requestedMode === 'string'
+                ? requestedMode.trim().toLowerCase()
+                : undefined;
+        const modeValues =
+            mode === undefined ? undefined : modeValuesByFilter.get(mode);
+
+        if (requestedMode !== undefined && !modeValues) {
+            return res.status(400).json({
+                success: false,
+                message: 'mode must be online, offline, or both',
             });
         }
 
@@ -233,44 +253,52 @@ app.get('/api/tutors', async (req, res) => {
             });
         }
 
-        const conditions = ['is_available = TRUE'];
+        const conditions = ['t.is_available = TRUE'];
         const values = [];
 
         if (class_level) {
             values.push(class_level);
-            conditions.push(`class_level = $${values.length}`);
+            conditions.push(`t.class_level = $${values.length}`);
         }
 
         if (subject) {
             values.push(subject);
-            conditions.push(`subject ILIKE $${values.length}`);
+            conditions.push(`t.subject ILIKE $${values.length}`);
         }
 
         if (location) {
             values.push(location);
-            conditions.push(`location ILIKE $${values.length}`);
+            conditions.push(`t.location ILIKE $${values.length}`);
         }
 
         if (minFee !== undefined) {
             values.push(minFee);
-            conditions.push(`monthly_fee >= $${values.length}`);
+            conditions.push(`t.monthly_fee >= $${values.length}`);
         }
 
         if (maxFee !== undefined) {
             values.push(maxFee);
-            conditions.push(`monthly_fee <= $${values.length}`);
+            conditions.push(`t.monthly_fee <= $${values.length}`);
         }
 
         if (minRating !== undefined && minRating > 0) {
             values.push(minRating);
-            conditions.push(`rating >= $${values.length}`);
+            conditions.push(`t.rating >= $${values.length}`);
+        }
+
+        if (modeValues) {
+            values.push(modeValues);
+            conditions.push(
+                `LOWER(TRIM(u.teaching_mode)) = ANY($${values.length}::text[])`
+            );
         }
 
         const whereClause = conditions.join(' AND ');
 
         const countResult = await pool.query(
             `SELECT COUNT(*)::int AS total
-       FROM tutors
+       FROM tutors t
+       LEFT JOIN users u ON u.id = t.user_id
        WHERE ${whereClause}`,
             values
         );
@@ -283,25 +311,27 @@ app.get('/api/tutors', async (req, res) => {
 
         const result = await pool.query(
             `SELECT
-    id,
-    name,
-    subject,
-    class_level,
-    location,
-    monthly_fee,
-    rating,
-    is_available,
-    education,
-    experience_years,
-    intro_video_url,
-    latitude,
-    longitude,
+    t.id,
+    t.name,
+    t.subject,
+    t.class_level,
+    t.location,
+    t.monthly_fee,
+    t.rating,
+    t.is_available,
+    t.education,
+    t.experience_years,
+    t.intro_video_url,
+    t.latitude,
+    t.longitude,
+    u.teaching_mode,
     (
         SELECT COUNT(*)::int
         FROM tutor_ratings tr
-        WHERE tr.tutor_id = tutors.id
+        WHERE tr.tutor_id = t.id
     ) AS review_count
- FROM tutors
+ FROM tutors t
+ LEFT JOIN users u ON u.id = t.user_id
  WHERE ${whereClause}
  ORDER BY ${orderBy}
  LIMIT $${values.length + 1}
@@ -320,6 +350,7 @@ app.get('/api/tutors', async (req, res) => {
                 max_fee: maxFee === undefined ? null : maxFee,
                 min_rating: minRating === undefined ? null : minRating,
                 sort,
+                mode: mode ?? null,
             },
             pagination: {
                 page: pageNumber,
