@@ -355,7 +355,7 @@ class TutorQuery {
 
   /// Identifies the request this query sends to the API (used to skip duplicates).
   String get requestKey =>
-      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$page|$pageSize';
+      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$feeMin|$feeMax|$page|$pageSize';
 
   /// Filters set in the filter sheet (subject, keyword and sort are separate controls).
   int get activeFilterCount =>
@@ -1675,6 +1675,8 @@ class ApiTutorService implements TutorService {
     classLevel: q.classLevel,
     subject: q.subject,
     location: q.area,
+    minFee: q.feeMin,
+    maxFee: q.feeMax,
     page: q.page,
     limit: q.pageSize,
   );
@@ -1875,6 +1877,8 @@ class ApiTutorService implements TutorService {
     String? classLevel,
     String? subject,
     String? location,
+    int minFee = TutorQuery.feeFloor,
+    int maxFee = TutorQuery.feeCeil,
     required int page,
     required int limit,
   }) async {
@@ -1894,6 +1898,8 @@ class ApiTutorService implements TutorService {
       'class_level': ?cl,
       'subject': ?sub,
       'location': ?loc,
+      'min_fee': '$minFee',
+      'max_fee': '$maxFee',
       'page': '$page',
       'limit': '$limit',
     });
@@ -4593,7 +4599,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                     ),
                     const SizedBox(height: 16),
                     const DemoBanner(
-                      'Distance, mode, fee, rating and verified filters are not supported by the server yet, so they are switched off for now.',
+                      'Distance, mode, rating and verified filters are not supported by the server yet, so they are switched off for now.',
                     ),
                     const SizedBox(height: 12),
                     Opacity(
@@ -4640,30 +4646,39 @@ class _FilterSheetState extends State<_FilterSheet> {
                                   ),
                               ],
                             ),
-                            const SizedBox(height: 16),
-                            Text(
-                              'Monthly fee: ${formatTaka(d.feeMin)} to ${formatTaka(d.feeMax)}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            RangeSlider(
-                              values: RangeValues(
-                                d.feeMin.toDouble(),
-                                d.feeMax.toDouble(),
-                              ),
-                              min: TutorQuery.feeFloor.toDouble(),
-                              max: TutorQuery.feeCeil.toDouble(),
-                              divisions: 20,
-                              labels: RangeLabels(
-                                formatTaka(d.feeMin),
-                                formatTaka(d.feeMax),
-                              ),
-                              onChanged: (v) => setState(() {
-                                d.feeMin = v.start.round();
-                                d.feeMax = v.end.round();
-                              }),
-                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Monthly fee: ${formatTaka(d.feeMin)} to ${formatTaka(d.feeMax)}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    RangeSlider(
+                      values: RangeValues(
+                        d.feeMin.toDouble(),
+                        d.feeMax.toDouble(),
+                      ),
+                      min: TutorQuery.feeFloor.toDouble(),
+                      max: TutorQuery.feeCeil.toDouble(),
+                      divisions: 20,
+                      labels: RangeLabels(
+                        formatTaka(d.feeMin),
+                        formatTaka(d.feeMax),
+                      ),
+                      onChanged: (v) => setState(() {
+                        d.feeMin = v.start.round();
+                        d.feeMax = v.end.round();
+                      }),
+                    ),
+                    const SizedBox(height: 16),
+                    Opacity(
+                      opacity: .45,
+                      child: IgnorePointer(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Text(
                               d.minRating == 0
                                   ? 'Rating: any'

@@ -128,9 +128,55 @@ app.get('/api/tutors', async (req, res) => {
             class_level,
             subject,
             location,
+            min_fee,
+            max_fee,
             page = '1',
             limit = '10',
         } = req.query;
+
+        const parseFee = (value) => {
+            if (value === undefined) {
+                return undefined;
+            }
+
+            if (
+                typeof value !== 'string' ||
+                !/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())
+            ) {
+                return NaN;
+            }
+
+            const fee = Number(value);
+            return Number.isFinite(fee) && fee >= 0 ? fee : NaN;
+        };
+
+        const minFee = parseFee(min_fee);
+        const maxFee = parseFee(max_fee);
+
+        if (min_fee !== undefined && !Number.isFinite(minFee)) {
+            return res.status(400).json({
+                success: false,
+                message: 'min_fee must be a non-negative number',
+            });
+        }
+
+        if (max_fee !== undefined && !Number.isFinite(maxFee)) {
+            return res.status(400).json({
+                success: false,
+                message: 'max_fee must be a non-negative number',
+            });
+        }
+
+        if (
+            minFee !== undefined &&
+            maxFee !== undefined &&
+            minFee > maxFee
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'min_fee must not be greater than max_fee',
+            });
+        }
 
         const pageNumber = Number(page);
         const pageSize = Number(limit);
@@ -164,6 +210,16 @@ app.get('/api/tutors', async (req, res) => {
         if (location) {
             values.push(location);
             conditions.push(`location ILIKE $${values.length}`);
+        }
+
+        if (minFee !== undefined) {
+            values.push(minFee);
+            conditions.push(`monthly_fee >= $${values.length}`);
+        }
+
+        if (maxFee !== undefined) {
+            values.push(maxFee);
+            conditions.push(`monthly_fee <= $${values.length}`);
         }
 
         const whereClause = conditions.join(' AND ');
@@ -216,6 +272,8 @@ app.get('/api/tutors', async (req, res) => {
                 class_level: class_level || null,
                 subject: subject || null,
                 location: location || null,
+                min_fee: minFee === undefined ? null : minFee,
+                max_fee: maxFee === undefined ? null : maxFee,
             },
             pagination: {
                 page: pageNumber,
