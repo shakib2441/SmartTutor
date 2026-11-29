@@ -5456,6 +5456,38 @@ class _BookingSheetState extends State<_BookingSheet> {
 
 // ───────── screens/tutor_profile_screen.dart ─────────
 
+class TutorCommentReactionHandler {
+  final Set<String> _pendingCommentIds = {};
+
+  Future<void> react({
+    required TutorService service,
+    required int tutorId,
+    required TutorComment comment,
+    required Reaction reaction,
+    required List<TutorComment>? Function() getComments,
+    required bool Function() isMounted,
+    required void Function(List<TutorComment>) onUpdated,
+  }) async {
+    if (!_pendingCommentIds.add(comment.id)) return;
+
+    try {
+      final updated = await service.react(tutorId, comment.id, reaction);
+      if (!isMounted()) return;
+
+      final comments = getComments();
+      final index =
+          comments?.indexWhere((current) => current.id == updated.id) ?? -1;
+      if (index < 0) return;
+
+      final nextComments = List<TutorComment>.of(comments!);
+      nextComments[index] = updated;
+      onUpdated(nextComments);
+    } finally {
+      _pendingCommentIds.remove(comment.id);
+    }
+  }
+}
+
 class TutorProfileScreen extends StatefulWidget {
   final Tutor tutor;
   const TutorProfileScreen(this.tutor, {super.key});
@@ -5467,6 +5499,7 @@ class TutorProfileScreen extends StatefulWidget {
 class _TutorProfileScreenState extends State<TutorProfileScreen> {
   final _commentCtrl = TextEditingController();
   List<TutorComment>? _comments;
+  final _commentReactionHandler = TutorCommentReactionHandler();
   String? _commentsError, _commentFieldError;
   bool _posting = false, _rating = false;
   int? _myRating;
@@ -5600,10 +5633,18 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
 
   Future<void> _react(TutorComment c, Reaction r) async {
     try {
-      await Services.tutors.react(t.id, c.id, r);
-      if (mounted) setState(() {});
+      await _commentReactionHandler.react(
+        service: Services.tutors,
+        tutorId: t.id,
+        comment: c,
+        reaction: r,
+        getComments: () => _comments,
+        isMounted: () => mounted,
+        onUpdated: (comments) => setState(() => _comments = comments),
+      );
     } on ServiceException catch (e) {
-      if (mounted) showError(context, e.message);
+      if (!mounted) return;
+      showError(context, e.message);
     }
   }
 
