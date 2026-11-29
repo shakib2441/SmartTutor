@@ -1,5 +1,6 @@
 
 const crypto = require('crypto');
+const { createServer } = require('http');
 const express = require('express');
 require('dotenv').config();
 
@@ -17,6 +18,9 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
     );
     process.exit(1);
 }
+
+const { Server: SocketIOServer } = require('socket.io');
+const { attachRealtimeHandlers } = require('./realtime');
 
 app.use(express.json());
 
@@ -2390,7 +2394,12 @@ app.put('/api/settings', requireAuth, async (req, res) => {
 
 
 
-app.listen(PORT, '0.0.0.0', () => {
+const server = createServer(app);
+const io = new SocketIOServer(server);
+
+attachRealtimeHandlers(io, pool, process.env.JWT_SECRET);
+
+server.listen(PORT, '0.0.0.0', () => {
     console.log(`SmartTutor Backend running on port ${PORT}`);
     console.log(`Health API: http://localhost:${PORT}/api/health`);
 });
