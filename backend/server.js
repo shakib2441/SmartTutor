@@ -137,6 +137,26 @@ app.get('/api/tutors', async (req, res) => {
             limit = '10',
         } = req.query;
 
+        let classLevel;
+        if (class_level !== undefined) {
+            if (typeof class_level !== 'string') {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        'class_level must be a non-empty string of at most 30 characters',
+                });
+            }
+
+            classLevel = class_level.trim();
+            if (!classLevel || Array.from(classLevel).length > 30) {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        'class_level must be a non-empty string of at most 30 characters',
+                });
+            }
+        }
+
         const sortOrders = new Map([
             ['rating_desc', 't.rating DESC, t.id ASC'],
             ['fee_asc', 't.monthly_fee ASC, t.id ASC'],
@@ -256,8 +276,8 @@ app.get('/api/tutors', async (req, res) => {
         const conditions = ['t.is_available = TRUE'];
         const values = [];
 
-        if (class_level) {
-            values.push(class_level);
+        if (classLevel !== undefined) {
+            values.push(classLevel);
             conditions.push(`t.class_level = $${values.length}`);
         }
 
@@ -343,7 +363,7 @@ app.get('/api/tutors', async (req, res) => {
         res.json({
             success: true,
             filters: {
-                class_level: class_level || null,
+                class_level: classLevel ?? null,
                 subject: subject || null,
                 location: location || null,
                 min_fee: minFee === undefined ? null : minFee,

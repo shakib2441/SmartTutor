@@ -513,6 +513,7 @@ Tutor _buildTutor(int i) {
     id: i,
     name: _names[i % _names.length],
     area: areas[i % areas.length],
+    classLevel: classLevels[i % classLevels.length],
     mode: teachingModes[i % 3],
     education: _education[i % _education.length],
     bio:
@@ -1273,6 +1274,7 @@ class MockTutorService implements TutorService {
       }
       if (q.subject != null && !t.subjects.contains(q.subject)) return false;
       if (q.area != null && t.area != q.area) return false;
+      if (q.classLevel != null && t.classLevel != q.classLevel) return false;
       if (q.mode != null) {
         final tutorMode = t.mode?.trim().toLowerCase();
         final matchesMode = switch (q.mode) {
