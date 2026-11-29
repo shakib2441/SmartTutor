@@ -4940,43 +4940,96 @@ class _SearchScreenState extends State<SearchScreen> {
     ];
   }
 
+  Widget _searchStateTransition(Widget child, Animation<double> animation) {
+    final slide = animation.drive(
+      Tween<Offset>(begin: const Offset(0, 0.025), end: Offset.zero),
+    );
+    return FadeTransition(
+      opacity: animation,
+      child: SlideTransition(position: slide, child: child),
+    );
+  }
+
   Widget _body() {
+    late final Widget child;
     if (_error != null) {
-      return ErrorView(message: _error!, onRetry: () => _fetch(force: true));
-    }
-    final r = _result;
-    if (_loading && r == null) {
-      return const LoadingView(label: 'Searching tutors…');
-    }
-    if (r == null) return const SizedBox.shrink();
-    if (r.items.isEmpty && !_loading) {
-      return EmptyView(
-        icon: Icons.search_off,
-        title: 'No tutors match',
-        message:
-            'Try another subject, area or class level, or clear the filters.',
-        actionLabel: 'Clear all filters',
-        onAction: _clearAll,
+      child = KeyedSubtree(
+        key: const ValueKey<String>('search-error'),
+        child: ErrorView(message: _error!, onRetry: () => _fetch(force: true)),
       );
-    }
-    if (_mapView) return MapPreview(r.items);
-    return Stack(
-      children: [
-        ListView.separated(
-          controller: _scroll,
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-          itemCount: r.items.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 12),
-          itemBuilder: (_, i) => TutorCard(r.items[i]),
-        ),
-        if (_loading)
-          const Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: LinearProgressIndicator(minHeight: 3),
+    } else {
+      final r = _result;
+      if (_loading && r == null) {
+        child = const KeyedSubtree(
+          key: ValueKey<String>('search-loading'),
+          child: LoadingView(label: 'Searching tutors…'),
+        );
+      } else if (r == null) {
+        child = const KeyedSubtree(
+          key: ValueKey<String>('search-idle'),
+          child: SizedBox.shrink(),
+        );
+      } else if (r.items.isEmpty && !_loading) {
+        child = KeyedSubtree(
+          key: const ValueKey<String>('search-empty'),
+          child: EmptyView(
+            icon: Icons.search_off,
+            title: 'No tutors match',
+            message: 'Try another subject, area or class level, or clear the filters.',
+            actionLabel: 'Clear all filters',
+            onAction: _clearAll,
           ),
-      ],
+        );
+      } else if (_mapView) {
+        child = KeyedSubtree(
+          key: const ValueKey<String>('search-map'),
+          child: MapPreview(r.items),
+        );
+      } else {
+        child = KeyedSubtree(
+          key: const ValueKey<String>('search-results-list'),
+          child: Stack(
+            children: [
+              ListView.separated(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                itemCount: r.items.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
+                itemBuilder: (_, i) => TutorCard(r.items[i]),
+              ),
+              if (_loading)
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: LinearProgressIndicator(minHeight: 3),
+                ),
+            ],
+          ),
+        );
+      }
+    }
+
+    final reduceMotion = MediaQuery.of(context).disableAnimations;
+    return AnimatedSwitcher(
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      reverseDuration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: _searchStateTransition,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final previousChild in previousChildren)
+            Positioned.fill(child: IgnorePointer(child: previousChild)),
+          if (currentChild != null) Positioned.fill(child: currentChild),
+        ],
+      ),
+      child: child,
     );
   }
 
