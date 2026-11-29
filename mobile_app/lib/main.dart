@@ -2772,6 +2772,58 @@ class TutorCard extends StatelessWidget {
   }
 }
 
+class _TutorCardEntrance extends StatefulWidget {
+  final bool animate;
+  final bool disableAnimations;
+  final Widget child;
+
+  const _TutorCardEntrance({
+    super.key,
+    required this.animate,
+    required this.disableAnimations,
+    required this.child,
+  });
+
+  @override
+  State<_TutorCardEntrance> createState() => _TutorCardEntranceState();
+}
+
+class _TutorCardEntranceState extends State<_TutorCardEntrance> {
+  late final bool _shouldAnimate = widget.animate;
+  bool _finished = false;
+
+  @override
+  void didUpdateWidget(covariant _TutorCardEntrance oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.disableAnimations) _finished = true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_shouldAnimate || _finished || widget.disableAnimations) {
+      return widget.child;
+    }
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      onEnd: () {
+        if (mounted) setState(() => _finished = true);
+      },
+      builder: (context, progress, child) => Opacity(
+        opacity: progress,
+        alwaysIncludeSemantics: true,
+        child: FractionalTranslation(
+          translation: Offset(0, (1 - progress) * 0.025),
+          child: child,
+        ),
+      ),
+      child: widget.child,
+    );
+  }
+}
+
 // ───────── widgets/password_field.dart ─────────
 class PasswordField extends StatefulWidget {
   final TextEditingController controller;
@@ -4800,6 +4852,7 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final _keyword = TextEditingController();
   final _scroll = ScrollController();
+  final Set<int> _animatedTutorIds = {};
   late TutorQuery _q = TutorQuery(subject: widget.initialSubject);
   PagedResult<Tutor>? _result;
   bool _loading = true, _mapView = false;
@@ -4995,7 +5048,18 @@ class _SearchScreenState extends State<SearchScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
                 itemCount: r.items.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 12),
-                itemBuilder: (_, i) => TutorCard(r.items[i]),
+                itemBuilder: (_, i) {
+                  final tutor = r.items[i];
+                  final firstAppearance = _animatedTutorIds.add(tutor.id);
+                  final disableAnimations =
+                      MediaQuery.of(context).disableAnimations;
+                  return _TutorCardEntrance(
+                    key: ValueKey<int>(tutor.id),
+                    animate: firstAppearance && !disableAnimations,
+                    disableAnimations: disableAnimations,
+                    child: TutorCard(tutor),
+                  );
+                },
               ),
               if (_loading)
                 const Positioned(
