@@ -182,14 +182,30 @@ app.get('/api/tutors', async (req, res) => {
 
 
         const result = await pool.query(
-            `SELECT id, name, subject, class_level, location,
-      monthly_fee, rating, is_available,
-      education, experience_years
-     FROM tutors
-     WHERE ${whereClause}
-     ORDER BY rating DESC, id ASC
-     LIMIT $${values.length + 1}
-     OFFSET $${values.length + 2}`,
+            `SELECT
+    id,
+    name,
+    subject,
+    class_level,
+    location,
+    monthly_fee,
+    rating,
+    is_available,
+    education,
+    experience_years,
+    intro_video_url,
+    latitude,
+    longitude,
+    (
+        SELECT COUNT(*)::int
+        FROM tutor_ratings tr
+        WHERE tr.tutor_id = tutors.id
+    ) AS review_count
+ FROM tutors
+ WHERE ${whereClause}
+ ORDER BY rating DESC, id ASC
+ LIMIT $${values.length + 1}
+ OFFSET $${values.length + 2}`,
             queryValues
         );
 
@@ -218,6 +234,390 @@ app.get('/api/tutors', async (req, res) => {
         });
     }
 });
+
+
+/* =========================
+   TUTOR MY PROFILE API
+========================= */
+
+// Create a tutor profile for the authenticated tutor.
+app.post('/api/tutors/me', requireAuth, async (req, res) => {
+    try {
+        const userId = Number(req.auth.sub);
+
+        if (req.auth.role !== 'tutor') {
+            return res.status(403).json({
+                success: false,
+                message: 'Only tutor accounts can create tutor profiles',
+            });
+        }
+
+        const {
+            subject,
+            class_level,
+            monthly_fee,
+            education,
+            experience_years,
+            latitude,
+            longitude,
+        } = req.body;
+
+        if (
+            typeof subject !== 'string' ||
+            typeof class_level !== 'string' ||
+            typeof monthly_fee !== 'number' ||
+            !Number.isFinite(monthly_fee) ||
+            monthly_fee < 0 ||
+            !Number.isInteger(monthly_fee)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Valid subject, class_level and monthly_fee are required',
+            });
+        }
+
+        if (
+            education != null &&
+            (typeof education !== 'string' || education.trim().length > 150)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Education must be a string of up to 150 characters',
+            });
+        }
+
+        if (
+            experience_years != null &&
+            (!Number.isInteger(experience_years) ||
+                experience_years < 0 ||
+                experience_years > 60)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Experience years must be between 0 and 60',
+            });
+        }
+
+        const hasLatitude = latitude != null;
+        const hasLongitude = longitude != null;
+
+        if (
+            hasLatitude !== hasLongitude ||
+            (hasLatitude &&
+                (typeof latitude !== 'number' ||
+                    !Number.isFinite(latitude) ||
+                    latitude < -90 ||
+                    latitude > 90)) ||
+            (hasLongitude &&
+                (typeof longitude !== 'number' ||
+                    !Number.isFinite(longitude) ||
+                    longitude < -180 ||
+                    longitude > 180))
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Valid latitude and longitude must be provided together',
+            });
+        }
+
+        const profileData = await pool.query(
+            `SELECT full_name, area
+             FROM users
+             WHERE id = $1 AND role = 'tutor'`,
+            [userId]
+        );
+
+        if (profileData.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Tutor account not found',
+            });
+        }
+
+        const { full_name, area } = profileData.rows[0];
+
+        const result = await pool.query(
+            `INSERT INTO tutors
+    (user_id, name, subject, class_level, location,
+     monthly_fee, education, experience_years, latitude, longitude)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ RETURNING id, user_id, name, subject, class_level,
+           location, monthly_fee, rating, is_available,
+           education, experience_years, intro_video_url,
+           latitude, longitude`,
+            [
+                userId,
+                full_name,
+                subject.trim(),
+                class_level.trim(),
+                area,
+                monthly_fee,
+                education?.trim() || null,
+                experience_years ?? null,
+                latitude ?? null,
+                longitude ?? null,
+            ]
+        );
+
+        return res.status(201).json({
+            success: true,
+            message: 'Tutor profile created successfully',
+            tutor: result.rows[0],
+        });
+    } catch (error) {
+        if (error.code === '23505') {
+            return res.status(409).json({
+                success: false,
+                message: 'You already have a tutor profile',
+            });
+        }
+
+        console.error('Tutor profile creation failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to create tutor profile',
+        });
+    }
+});
+
+
+// Get the authenticated tutor's own profile.
+app.get('/api/tutors/me', requireAuth, async (req, res) => {
+    try {
+        if (req.auth.role !== 'tutor') {
+            return res.status(403).json({
+                success: false,
+                message: 'Only tutor accounts can access this profile',
+            });
+        }
+
+        const userId = Number(req.auth.sub);
+
+        const result = await pool.query(
+            `SELECT
+                id,
+                user_id,
+                name,
+                subject,
+                class_level,
+                location,
+                monthly_fee,
+                rating,
+                is_available,
+                education,
+                experience_years,
+                intro_video_url,
+                latitude,
+                longitude,
+                (
+                    SELECT COUNT(*)::int
+                    FROM tutor_ratings tr
+                    WHERE tr.tutor_id = tutors.id
+                ) AS review_count
+             FROM tutors
+             WHERE user_id = $1
+             LIMIT 1`,
+            [userId]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Tutor profile has not been created yet',
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            tutor: result.rows[0],
+        });
+    } catch (error) {
+        console.error('My tutor profile fetch failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to fetch tutor profile',
+        });
+    }
+});
+
+
+/* =========================
+   UPDATE TUTOR INTRO VIDEO
+========================= */
+
+app.put('/api/tutors/me/intro-video', requireAuth, async (req, res) => {
+    try {
+        if (req.auth.role !== 'tutor') {
+            return res.status(403).json({
+                success: false,
+                message: 'Only tutors can update intro videos',
+            });
+        }
+
+        const userId = Number(req.auth.sub);
+        const { intro_video_url } = req.body;
+
+        if (
+            intro_video_url !== null &&
+            typeof intro_video_url !== 'string'
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'intro_video_url must be a string or null',
+            });
+        }
+
+        const videoUrl = intro_video_url?.trim() || null;
+
+        if (videoUrl !== null) {
+            if (videoUrl.length > 500) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Video URL must not exceed 500 characters',
+                });
+            }
+
+            let parsedUrl;
+
+            try {
+                parsedUrl = new URL(videoUrl);
+            } catch {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide a valid YouTube URL',
+                });
+            }
+
+            const allowedHosts = [
+                'youtube.com',
+                'www.youtube.com',
+                'm.youtube.com',
+                'youtu.be',
+                'www.youtube-nocookie.com',
+            ];
+
+            if (
+                !['http:', 'https:'].includes(parsedUrl.protocol) ||
+                !allowedHosts.includes(parsedUrl.hostname)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Only YouTube video URLs are allowed',
+                });
+            }
+
+            const videoId = parsedUrl.hostname === 'youtu.be'
+                ? parsedUrl.pathname.split('/').filter(Boolean)[0]
+                : parsedUrl.searchParams.get('v') ||
+                parsedUrl.pathname.split('/').filter(Boolean).pop();
+
+            if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid YouTube video URL',
+                });
+            }
+        }
+
+        const result = await pool.query(
+            `UPDATE tutors
+             SET intro_video_url = $1
+             WHERE user_id = $2
+             RETURNING id, intro_video_url`,
+            [videoUrl, userId]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Please create your tutor profile first',
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: videoUrl
+                ? 'Intro video updated successfully'
+                : 'Intro video removed successfully',
+            tutor: result.rows[0],
+        });
+    } catch (error) {
+        console.error('Intro video update failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to update intro video',
+        });
+    }
+});
+
+/* =========================
+   TUTOR LOCATION UPDATE API
+========================= */
+
+app.put('/api/tutors/me/location', requireAuth, async (req, res) => {
+    try {
+        if (req.auth.role !== 'tutor') {
+            return res.status(403).json({
+                success: false,
+                message: 'Only tutors can update their location',
+            });
+        }
+
+        const userId = Number(req.auth.sub);
+        const { latitude, longitude } = req.body;
+
+        // Validate coordinates
+        if (
+            typeof latitude !== 'number' ||
+            !Number.isFinite(latitude) ||
+            latitude < -90 ||
+            latitude > 90 ||
+            typeof longitude !== 'number' ||
+            !Number.isFinite(longitude) ||
+            longitude < -180 ||
+            longitude > 180
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Valid latitude and longitude are required',
+            });
+        }
+
+        // Update tutor coordinates
+        const result = await pool.query(
+            `UPDATE tutors
+             SET latitude = $1,
+                 longitude = $2
+             WHERE user_id = $3
+             RETURNING id, name, latitude, longitude`,
+            [latitude, longitude, userId]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Please create your tutor profile first',
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Tutor location updated successfully',
+            tutor: result.rows[0],
+        });
+    } catch (error) {
+        console.error('Tutor location update failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to update tutor location',
+        });
+    }
+});
+
 
 
 /* =========================
@@ -484,6 +884,197 @@ app.post('/api/comments/:id/reaction', requireAuth, async (req, res) => {
     }
 });
 
+/* =========================
+   TUTOR RATING APIs
+========================= */
+
+// Get tutor's average rating, total ratings and current user's rating.
+app.get('/api/tutors/:id/rating', requireAuth, async (req, res) => {
+    try {
+        const tutorId = Number(req.params.id);
+        const userId = req.auth.sub;
+
+        if (!Number.isSafeInteger(tutorId) || tutorId < 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid tutor ID',
+            });
+        }
+
+        const result = await pool.query(
+            `SELECT
+                t.id AS "tutorId",
+                COALESCE(stats.average_rating, 0)::float8
+                    AS "averageRating",
+                COALESCE(stats.total_ratings, 0)::int
+    AS "totalRatings",
+
+COALESCE(
+    (
+        SELECT jsonb_object_agg(rating, rating_count)
+        FROM (
+            SELECT
+                rating,
+                COUNT(*)::int AS rating_count
+            FROM tutor_ratings
+            WHERE tutor_id = t.id
+            GROUP BY rating
+        ) breakdown
+    ),
+    '{}'::jsonb
+) AS "ratingBreakdown",
+
+mine.rating AS "myRating"
+             FROM tutors t
+             LEFT JOIN (
+                SELECT
+                    tutor_id,
+                    ROUND(AVG(rating)::numeric, 2)::float8
+                        AS average_rating,
+                    COUNT(*)::int AS total_ratings
+                FROM tutor_ratings
+                WHERE tutor_id = $1
+                GROUP BY tutor_id
+             ) stats ON stats.tutor_id = t.id
+             LEFT JOIN tutor_ratings mine
+                ON mine.tutor_id = t.id
+                AND mine.user_id = $2
+             WHERE t.id = $1`,
+            [tutorId, userId]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Tutor not found',
+            });
+        }
+
+        return res.json({
+            success: true,
+            rating: result.rows[0],
+        });
+
+    } catch (error) {
+        console.error('Get tutor rating failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to load tutor rating',
+        });
+    }
+});
+
+
+// Submit or update the current user's tutor rating.
+app.post('/api/tutors/:id/rating', requireAuth, async (req, res) => {
+    const tutorId = Number(req.params.id);
+    const userId = req.auth.sub;
+    const stars = req.body.rating;
+
+    if (!Number.isSafeInteger(tutorId) || tutorId < 1) {
+        return res.status(400).json({
+            success: false,
+            message: 'Invalid tutor ID',
+        });
+    }
+
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+        return res.status(400).json({
+            success: false,
+            message: 'Rating must be an integer between 1 and 5',
+        });
+    }
+
+    let client;
+
+    try {
+        client = await pool.connect();
+        await client.query('BEGIN');
+
+        // Lock the tutor row to serialize rating updates.
+        const tutor = await client.query(
+            `SELECT id
+             FROM tutors
+             WHERE id = $1
+             FOR UPDATE`,
+            [tutorId]
+        );
+
+        if (tutor.rows.length === 0) {
+            await client.query('ROLLBACK');
+
+            return res.status(404).json({
+                success: false,
+                message: 'Tutor not found',
+            });
+        }
+
+        // One rating per user per tutor.
+        await client.query(
+            `INSERT INTO tutor_ratings
+                (tutor_id, user_id, rating)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (tutor_id, user_id)
+             DO UPDATE SET
+                rating = EXCLUDED.rating,
+                updated_at = NOW()`,
+            [tutorId, userId, stars]
+        );
+
+        // Recalculate average and total ratings.
+        const stats = await client.query(
+            `SELECT
+                ROUND(AVG(rating)::numeric, 2)::float8
+                    AS "averageRating",
+                COUNT(*)::int AS "totalRatings"
+             FROM tutor_ratings
+             WHERE tutor_id = $1`,
+            [tutorId]
+        );
+
+        const averageRating = stats.rows[0].averageRating;
+        const totalRatings = stats.rows[0].totalRatings;
+
+        // Keep the existing tutors.rating column synchronized.
+        await client.query(
+            `UPDATE tutors
+             SET rating = $1
+             WHERE id = $2`,
+            [averageRating, tutorId]
+        );
+
+        await client.query('COMMIT');
+
+        return res.json({
+            success: true,
+            message: 'Rating submitted successfully',
+            rating: {
+                tutorId,
+                averageRating,
+                totalRatings,
+                myRating: stars,
+            },
+        });
+
+    } catch (error) {
+        if (client) {
+            await client.query('ROLLBACK').catch(() => { });
+        }
+
+        console.error('Submit tutor rating failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to submit tutor rating',
+        });
+
+    } finally {
+        if (client) {
+            client.release();
+        }
+    }
+});
 
 
 /* =========================
@@ -700,6 +1291,353 @@ app.post('/api/auth/verify-email-otp', async (req, res) => {
         });
     }
 });
+
+
+/* =========================
+   PASSWORD RESET APIs
+========================= */
+
+// 1. Request password reset OTP
+app.post('/api/auth/forgot-password', async (req, res) => {
+    try {
+        const email = typeof req.body.email === 'string'
+            ? req.body.email.trim().toLowerCase()
+            : '';
+
+        if (
+            email.length > 255 ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please provide a valid email address.',
+            });
+        }
+
+        // Rate limit: maximum 5 requests per hour,
+        // with at least 60 seconds between requests.
+        const recent = await pool.query(
+            `SELECT
+                COUNT(*) FILTER (
+                    WHERE created_at > NOW() - INTERVAL '1 hour'
+                )::int AS hourly_count,
+                MAX(created_at) AS last_sent
+             FROM password_reset_otps
+             WHERE LOWER(email) = LOWER($1)
+               AND created_at > NOW() - INTERVAL '1 hour'`,
+            [email]
+        );
+
+        const stats = recent.rows[0];
+
+        if (
+            stats.hourly_count >= 5 ||
+            (stats.last_sent &&
+                Date.now() - new Date(stats.last_sent).getTime() < 60000)
+        ) {
+            return res.status(429).json({
+                success: false,
+                message: 'Please wait before requesting another code.',
+            });
+        }
+
+        const existing = await pool.query(
+            `SELECT id
+             FROM users
+             WHERE LOWER(email) = LOWER($1)
+             LIMIT 1`,
+            [email]
+        );
+
+        // Do not reveal whether an account exists.
+        if (existing.rows.length === 0) {
+            return res.json({
+                success: true,
+                message: 'If an account exists, a reset code has been sent.',
+            });
+        }
+
+        const code = String(crypto.randomInt(0, 1000000))
+            .padStart(6, '0');
+
+        const codeHash = normalizeEmailOtpHash(email, code);
+
+        // Invalidate previous unused reset codes.
+        await pool.query(
+            `UPDATE password_reset_otps
+             SET consumed_at = NOW()
+             WHERE LOWER(email) = LOWER($1)
+               AND consumed_at IS NULL`,
+            [email]
+        );
+
+        await pool.query(
+            `INSERT INTO password_reset_otps
+                (email, code_hash, expires_at, attempts)
+             VALUES ($1, $2, NOW() + INTERVAL '5 minutes', 0)`,
+            [email, codeHash]
+        );
+
+        try {
+            await emailOtpTransporter.sendMail({
+                from: process.env.SMTP_USER,
+                to: email,
+                subject: 'SmartTutor Password Reset Code',
+                text: `Your SmartTutor password reset code is ${code}. It expires in 5 minutes. Do not share this code with anyone.`,
+            });
+        } catch (mailError) {
+            await pool.query(
+                `UPDATE password_reset_otps
+                 SET consumed_at = NOW()
+                 WHERE LOWER(email) = LOWER($1)
+                   AND code_hash = $2
+                   AND consumed_at IS NULL`,
+                [email, codeHash]
+            );
+
+            throw mailError;
+        }
+
+        return res.json({
+            success: true,
+            message: 'If an account exists, a reset code has been sent.',
+        });
+
+    } catch (error) {
+        console.error('Password reset OTP request failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Could not process the password reset request.',
+        });
+    }
+});
+
+
+// 2. Verify password reset OTP
+app.post('/api/auth/verify-reset-otp', async (req, res) => {
+    try {
+        const email = typeof req.body.email === 'string'
+            ? req.body.email.trim().toLowerCase()
+            : '';
+
+        const code = typeof req.body.code === 'string'
+            ? req.body.code.trim()
+            : '';
+
+        if (
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+            !/^\d{6}$/.test(code)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'A valid email and 6-digit code are required.',
+            });
+        }
+
+        const result = await pool.query(
+            `SELECT id, code_hash
+             FROM password_reset_otps
+             WHERE LOWER(email) = LOWER($1)
+               AND expires_at > NOW()
+               AND consumed_at IS NULL
+               AND verified_at IS NULL
+               AND attempts < 5
+             ORDER BY created_at DESC
+             LIMIT 1`,
+            [email]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'The code is invalid, expired, or has reached its attempt limit.',
+            });
+        }
+
+        const otpRow = result.rows[0];
+        const submittedHash = normalizeEmailOtpHash(email, code);
+
+        const expected = Buffer.from(otpRow.code_hash, 'hex');
+        const submitted = Buffer.from(submittedHash, 'hex');
+
+        const matches =
+            expected.length === submitted.length &&
+            crypto.timingSafeEqual(expected, submitted);
+
+        if (!matches) {
+            await pool.query(
+                `UPDATE password_reset_otps
+                 SET attempts = attempts + 1
+                 WHERE id = $1
+                   AND verified_at IS NULL
+                   AND consumed_at IS NULL`,
+                [otpRow.id]
+            );
+
+            return res.status(400).json({
+                success: false,
+                message: 'Incorrect verification code.',
+            });
+        }
+
+        await pool.query(
+            `UPDATE password_reset_otps
+             SET verified_at = NOW()
+             WHERE id = $1
+               AND verified_at IS NULL
+               AND consumed_at IS NULL`,
+            [otpRow.id]
+        );
+
+        return res.json({
+            success: true,
+            message: 'OTP verified successfully. You can now reset your password.',
+        });
+
+    } catch (error) {
+        console.error('Password reset OTP verification failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Could not verify the reset code.',
+        });
+    }
+});
+
+
+// 3. Reset password using verified OTP
+app.post('/api/auth/reset-password', async (req, res) => {
+    const email = typeof req.body.email === 'string'
+        ? req.body.email.trim().toLowerCase()
+        : '';
+
+    const code = typeof req.body.code === 'string'
+        ? req.body.code.trim()
+        : '';
+
+    const password = req.body.password;
+
+    if (
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+        !/^\d{6}$/.test(code) ||
+        typeof password !== 'string' ||
+        password.length < 8 ||
+        password.length > 72
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: 'Valid email, OTP and password (8-72 characters) are required.',
+        });
+    }
+
+    let client;
+
+    try {
+        client = await pool.connect();
+        await client.query('BEGIN');
+
+        const otpResult = await client.query(
+            `SELECT id, code_hash
+             FROM password_reset_otps
+             WHERE LOWER(email) = LOWER($1)
+               AND expires_at > NOW()
+               AND consumed_at IS NULL
+               AND verified_at IS NOT NULL
+               AND attempts < 5
+             ORDER BY created_at DESC
+             LIMIT 1
+             FOR UPDATE`,
+            [email]
+        );
+
+        if (otpResult.rows.length === 0) {
+            await client.query('ROLLBACK');
+
+            return res.status(400).json({
+                success: false,
+                message: 'Please verify a valid reset code first.',
+            });
+        }
+
+        const otpRow = otpResult.rows[0];
+        const submittedHash = normalizeEmailOtpHash(email, code);
+
+        const expected = Buffer.from(otpRow.code_hash, 'hex');
+        const submitted = Buffer.from(submittedHash, 'hex');
+
+        const matches =
+            expected.length === submitted.length &&
+            crypto.timingSafeEqual(expected, submitted);
+
+        if (!matches) {
+            await client.query(
+                `UPDATE password_reset_otps
+                 SET attempts = attempts + 1
+                 WHERE id = $1`,
+                [otpRow.id]
+            );
+
+            await client.query('COMMIT');
+
+            return res.status(400).json({
+                success: false,
+                message: 'Incorrect verification code.',
+            });
+        }
+
+        const passwordHash = await bcrypt.hash(password, 12);
+
+        const userResult = await client.query(
+            `UPDATE users
+             SET password_hash = $1
+             WHERE LOWER(email) = LOWER($2)
+             RETURNING id`,
+            [passwordHash, email]
+        );
+
+        if (userResult.rows.length === 0) {
+            await client.query('ROLLBACK');
+
+            return res.status(404).json({
+                success: false,
+                message: 'Account not found.',
+            });
+        }
+
+        await client.query(
+            `UPDATE password_reset_otps
+             SET consumed_at = NOW()
+             WHERE id = $1`,
+            [otpRow.id]
+        );
+
+        await client.query('COMMIT');
+
+        return res.json({
+            success: true,
+            message: 'Password reset successfully. Please log in with your new password.',
+        });
+
+    } catch (error) {
+        if (client) {
+            await client.query('ROLLBACK').catch(() => { });
+        }
+
+        console.error('Password reset failed:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Could not reset the password.',
+        });
+
+    } finally {
+        if (client) {
+            client.release();
+        }
+    }
+});
+
 
 
 // Register a new student or tutor

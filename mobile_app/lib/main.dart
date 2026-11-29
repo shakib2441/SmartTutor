@@ -2,9 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:geolocator/geolocator.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -96,9 +101,10 @@ class Tutor {
   final String? classLevel;
 
   // ── Not provided by the API ──
-  final String? mode, education, bio;
+  final String? mode, education, bio, introVideoUrl;
   final int? experienceYears, reviewCount, sampleMatch;
   final double? distanceKm;
+  final double? latitude, longitude;
   final bool verified; // sample badge in demo data only
 
   /// DateTime.weekday (1 = Mon ... 7 = Sun) -> time slots.
@@ -119,10 +125,13 @@ class Tutor {
     this.mode,
     this.education,
     this.bio,
+    this.introVideoUrl,
     this.experienceYears,
     this.reviewCount,
     this.sampleMatch,
     this.distanceKm,
+    this.latitude,
+    this.longitude,
     this.verified = false,
     this.availability = const {},
     this.isSample = false,
@@ -145,10 +154,14 @@ class Tutor {
       subjects: [subject ?? 'Not specified'],
       monthlyFee: (fee ?? 0).round(),
       rating: (rating ?? 0).clamp(0, 5).toDouble(),
+      reviewCount: _asInt(json['review_count']) ?? 0,
       isAvailable: _asBool(json['is_available']),
       classLevel: _asText(json['class_level']),
       education: _asText(json['education']),
+      introVideoUrl: _asText(json['intro_video_url']),
       experienceYears: _asInt(json['experience_years']),
+      latitude: _asDouble(json['latitude']),
+      longitude: _asDouble(json['longitude']),
     );
   }
 }
@@ -200,6 +213,43 @@ class TutorComment {
     this.dislikes = 0,
     this.mine,
   });
+}
+
+class TutorRatingSummary {
+  final double averageRating;
+  final int totalRatings;
+  final Map<int, int> breakdown;
+  final int? myRating;
+
+  const TutorRatingSummary({
+    required this.averageRating,
+    required this.totalRatings,
+    required this.breakdown,
+    this.myRating,
+  });
+
+  factory TutorRatingSummary.fromJson(Map<String, dynamic> json) {
+    final rawBreakdown = json['ratingBreakdown'];
+    final counts = <int, int>{};
+
+    for (var star = 1; star <= 5; star++) {
+      final value = rawBreakdown is Map ? rawBreakdown[star.toString()] : null;
+
+      counts[star] = _asInt(value) ?? 0;
+    }
+
+    final rawAverage = json['averageRating'];
+    final rawMyRating = json['myRating'];
+
+    return TutorRatingSummary(
+      averageRating: rawAverage is num
+          ? rawAverage.toDouble()
+          : double.tryParse(rawAverage?.toString() ?? '') ?? 0,
+      totalRatings: _asInt(json['totalRatings']) ?? 0,
+      breakdown: counts,
+      myRating: rawMyRating == null ? null : _asInt(rawMyRating),
+    );
+  }
 }
 
 // ───────── models/booking.dart ─────────
@@ -555,7 +605,14 @@ abstract class TutorService {
   Future<TutorComment> addComment(int tutorId, String text);
   Future<TutorComment> react(int tutorId, String commentId, Reaction reaction);
   Future<int?> myRating(int tutorId);
+  Future<TutorRatingSummary> ratingSummary(int tutorId);
   Future<void> rate(int tutorId, int stars);
+
+  // Update the logged-in tutor's map location.
+  Future<void> updateMyLocation({
+    required double latitude,
+    required double longitude,
+  });
 }
 
 abstract class BookingService {
@@ -1174,6 +1231,13 @@ class MockAuthService implements AuthService {
 class MockTutorService implements TutorService {
   final Map<int, List<TutorComment>> _comments = {};
   final Map<int, int> _ratings = {};
+  @override
+  Future<void> updateMyLocation({
+    required double latitude,
+    required double longitude,
+  }) async {
+    await _delay(300);
+  }
 
   List<TutorComment> _commentsFor(int id) =>
       _comments.putIfAbsent(id, () => seedComments(id));
@@ -1206,8 +1270,9 @@ class MockTutorService implements TutorService {
       if (q.mode != null && t.mode != q.mode && t.mode != 'Both') return false;
       if (t.monthlyFee < q.feeMin || t.monthlyFee > q.feeMax) return false;
       if (t.rating < q.minRating) return false;
-      if (q.maxDistanceKm != null && (t.distanceKm ?? 0) > q.maxDistanceKm!)
+      if (q.maxDistanceKm != null && (t.distanceKm ?? 0) > q.maxDistanceKm!) {
         return false;
+      }
       if (q.verifiedOnly && !t.verified) return false;
       return true;
     }).toList();
@@ -1281,6 +1346,24 @@ class MockTutorService implements TutorService {
 
   @override
   Future<int?> myRating(int tutorId) async => _ratings[tutorId];
+  @override
+  Future<TutorRatingSummary> ratingSummary(int tutorId) async {
+    await _delay(300);
+
+    final rating = _ratings[tutorId];
+    final breakdown = <int, int>{for (var star = 1; star <= 5; star++) star: 0};
+
+    if (rating != null) {
+      breakdown[rating] = 1;
+    }
+
+    return TutorRatingSummary(
+      averageRating: rating?.toDouble() ?? 0,
+      totalRatings: rating == null ? 0 : 1,
+      breakdown: breakdown,
+      myRating: rating,
+    );
+  }
 
   @override
   Future<void> rate(int tutorId, int stars) async {
@@ -1378,8 +1461,9 @@ class MockChatService implements ChatService {
     String? subject;
     for (final s in subjects) {
       if (t.contains(s.toLowerCase()) ||
-          (s == 'Mathematics' && t.contains('math')))
+          (s == 'Mathematics' && t.contains('math'))) {
         subject = s;
+      }
     }
     String? area;
     for (final a in areas) {
@@ -1411,7 +1495,7 @@ class MockChatService implements ChatService {
     }).toList()..sort((a, b) => b.rating.compareTo(a.rating));
 
     final parts = [
-      if (subject != null) subject,
+      ?subject,
       if (area != null) 'in $area',
       if (online) 'online',
       if (budget != null) 'under ৳$budget',
@@ -1579,10 +1663,8 @@ class RestProfileService implements ProfileService {
 /// [extras] (the in-memory demo service). All failures are reported as
 /// [ServiceException] with a message that is safe to show to the user.
 class ApiTutorService implements TutorService {
-  ApiTutorService({required TutorService extras, http.Client? client})
-    : _extras = extras,
-      _client = client ?? http.Client();
-  final TutorService _extras;
+  ApiTutorService({http.Client? client}) : _client = client ?? http.Client();
+
   final http.Client _client;
 
   /// The API has no sort parameter, so "top rated" sorts this many results.
@@ -1668,10 +1750,124 @@ class ApiTutorService implements TutorService {
   }
 
   @override
-  Future<int?> myRating(int tutorId) => _extras.myRating(tutorId);
+  Future<TutorRatingSummary> ratingSummary(int tutorId) async {
+    final uri = ApiConfig.uri('/api/tutors/$tutorId/rating');
+    final res = await _authenticatedGet(uri);
+
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw _httpError(res);
+    }
+
+    final body = _decode(res.bodyBytes);
+
+    if (body is! Map<String, dynamic> ||
+        body['rating'] is! Map<String, dynamic>) {
+      throw const ServiceException('Invalid rating response from server.');
+    }
+
+    final ratingData = body['rating'] as Map<String, dynamic>;
+
+    return TutorRatingSummary.fromJson(ratingData);
+  }
 
   @override
-  Future<void> rate(int tutorId, int stars) => _extras.rate(tutorId, stars);
+  Future<int?> myRating(int tutorId) async {
+    final uri = ApiConfig.uri('/api/tutors/$tutorId/rating');
+    final res = await _authenticatedGet(uri);
+
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw _httpError(res);
+    }
+
+    final body = _decode(res.bodyBytes);
+
+    if (body is! Map<String, dynamic> ||
+        body['rating'] is! Map<String, dynamic>) {
+      throw const ServiceException('Invalid rating response from server.');
+    }
+
+    final ratingData = body['rating'] as Map<String, dynamic>;
+    final value = ratingData['myRating'];
+
+    if (value == null) return null;
+
+    if (value is num) return value.toInt();
+
+    throw const ServiceException('Invalid user rating received from server.');
+  }
+
+  @override
+  Future<void> rate(int tutorId, int stars) async {
+    if (stars < 1 || stars > 5) {
+      throw const ServiceException('Rating must be between 1 and 5 stars.');
+    }
+
+    final uri = ApiConfig.uri('/api/tutors/$tutorId/rating');
+    final res = await _authenticatedPost(uri, {'rating': stars});
+
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw _httpError(res);
+    }
+
+    final body = _decode(res.bodyBytes);
+
+    if (body is! Map<String, dynamic> ||
+        body['rating'] is! Map<String, dynamic>) {
+      throw const ServiceException('Invalid rating response from server.');
+    }
+  }
+
+  // Update the logged-in tutor's map location.
+  @override
+  Future<void> updateMyLocation({
+    required double latitude,
+    required double longitude,
+  }) async {
+    if (latitude < -90 ||
+        latitude > 90 ||
+        longitude < -180 ||
+        longitude > 180) {
+      throw const ServiceException('Invalid map coordinates.');
+    }
+
+    final uri = ApiConfig.uri('/api/tutors/me/location');
+
+    try {
+      final res = await _client
+          .put(
+            uri,
+            headers: await _authHeaders(json: true),
+            body: jsonEncode({'latitude': latitude, 'longitude': longitude}),
+          )
+          .timeout(ApiConfig.requestTimeout);
+
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw _httpError(res);
+      }
+
+      final body = _decode(res.bodyBytes);
+
+      if (body is! Map<String, dynamic> || body['success'] != true) {
+        throw const ServiceException(
+          'Invalid location update response from server.',
+        );
+      }
+    } on TimeoutException {
+      throw const ServiceException(
+        'The server took too long to respond. Please try again.',
+      );
+    } on http.ClientException {
+      throw ServiceException(
+        'Could not reach the server at ${ApiConfig.baseUrl}.',
+      );
+    } on ServiceException {
+      rethrow;
+    } catch (_) {
+      throw const ServiceException(
+        'A network error occurred. Please try again.',
+      );
+    }
+  }
 
   // ── internals ──
 
@@ -1685,8 +1881,9 @@ class ApiTutorService implements TutorService {
     final cl = _clean(classLevel, 'class level');
     final sub = _clean(subject, 'subject');
     final loc = _clean(location, 'location');
-    if (page < 1)
+    if (page < 1) {
       throw const ServiceException('Page number must be 1 or more.');
+    }
     if (limit < 1 || limit > ApiConfig.maxPageSize) {
       throw ServiceException(
         'Page size must be between 1 and ${ApiConfig.maxPageSize}.',
@@ -1694,9 +1891,9 @@ class ApiTutorService implements TutorService {
     }
 
     final uri = ApiConfig.uri('/api/tutors', {
-      if (cl != null) 'class_level': cl,
-      if (sub != null) 'subject': sub,
-      if (loc != null) 'location': loc,
+      'class_level': ?cl,
+      'subject': ?sub,
+      'location': ?loc,
       'page': '$page',
       'limit': '$limit',
     });
@@ -1928,7 +2125,7 @@ class Services {
   Services._();
 
   static AuthService auth = RestAuthService();
-  static TutorService tutors = ApiTutorService(extras: MockTutorService());
+  static TutorService tutors = ApiTutorService();
   static BookingService bookings = MockBookingService();
   static ChatService chat = MockChatService();
   static ProfileService profile = RestProfileService();
@@ -1942,8 +2139,9 @@ class Validators {
     final s = v?.trim() ?? '';
     if (s.isEmpty) return 'Enter your full name';
     if (s.length < 3) return 'Name must be at least 3 characters';
-    if (!RegExp(r"^[\p{L} .'-]+$", unicode: true).hasMatch(s))
+    if (!RegExp(r"^[\p{L} .'-]+$", unicode: true).hasMatch(s)) {
       return 'Use letters, spaces, . \' or - only';
+    }
     return null;
   }
 
@@ -1959,8 +2157,9 @@ class Validators {
   static String? email(String? v) {
     final s = v?.trim() ?? '';
     if (s.isEmpty) return 'Enter your email';
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]{2,}$').hasMatch(s))
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]{2,}$').hasMatch(s)) {
       return 'Enter a valid email, like name@example.com';
+    }
     return null;
   }
 
@@ -1970,8 +2169,9 @@ class Validators {
     if (d.isEmpty) return 'Enter your phone number';
     if (!RegExp(r'^\d+$').hasMatch(d)) return 'Use digits only';
     if (d.startsWith('0')) d = d.substring(1);
-    if (!RegExp(r'^1[3-9]\d{8}$').hasMatch(d))
+    if (!RegExp(r'^1[3-9]\d{8}$').hasMatch(d)) {
       return 'Enter a valid mobile number, like 17XXXXXXXX';
+    }
     return null;
   }
 
@@ -2721,14 +2921,106 @@ class Pager extends StatelessWidget {
 
 // ───────── widgets/map_preview.dart ─────────
 /// Layout stand-in for the OpenStreetMap view (flutter_map) added in the location step.
-class MapPreview extends StatelessWidget {
+
+class MapPreview extends StatefulWidget {
   final List<Tutor> tutors;
+
   const MapPreview(this.tutors, {super.key});
+
+  @override
+  State<MapPreview> createState() => _MapPreviewState();
+}
+
+class _MapPreviewState extends State<MapPreview> {
+  final MapController _mapController = MapController();
+
+  Position? _currentPosition;
+  bool _loadingLocation = true;
+  bool _mapReady = false;
+  String? _locationMessage;
+
+  // Initial map center: Chattogram.
+  // This is only the starting map view, not a tutor's exact location.
+  static const LatLng _initialCenter = LatLng(22.3569, 91.7832);
+
+  @override
+  void initState() {
+    super.initState();
+    _determinePosition();
+  }
+
+  Future<void> _determinePosition() async {
+    if (mounted) {
+      setState(() {
+        _loadingLocation = true;
+        _locationMessage = null;
+      });
+    }
+
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+
+      if (!serviceEnabled) {
+        throw Exception('Location service is disabled. Please turn on GPS.');
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied) {
+        throw Exception('Location permission was denied.');
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        throw Exception(
+          'Location permission is permanently denied. '
+          'Enable it from app settings.',
+        );
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 20),
+        ),
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _currentPosition = position;
+        _loadingLocation = false;
+        _locationMessage = 'Your current location';
+      });
+
+      if (_mapReady) {
+        _moveToCurrentLocation();
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _loadingLocation = false;
+        _locationMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  void _moveToCurrentLocation() {
+    final position = _currentPosition;
+    if (position == null) return;
+
+    _mapController.move(LatLng(position.latitude, position.longitude), 16);
+  }
 
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      height: 440,
       decoration: BoxDecoration(
         color: const Color(0xFFDCEBEC),
         borderRadius: BorderRadius.circular(20),
@@ -2736,64 +3028,464 @@ class MapPreview extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
-        child: LayoutBuilder(
-          builder: (context, c) {
-            final w = c.maxWidth > 120 ? c.maxWidth - 90 : 30.0;
-            final h = c.maxHeight > 140 ? c.maxHeight - 100 : 30.0;
-            return Stack(
+        child: Stack(
+          children: [
+            FlutterMap(
+              mapController: _mapController,
+              options: MapOptions(
+                initialCenter: _initialCenter,
+                initialZoom: 12,
+                onMapReady: () {
+                  _mapReady = true;
+                  if (_currentPosition != null) {
+                    _moveToCurrentLocation();
+                  }
+                },
+              ),
               children: [
-                const Positioned(
-                  left: 12,
-                  right: 12,
-                  top: 12,
-                  child: Text(
-                    'Map preview (demo layout). Real OpenStreetMap tiles are added in the location step.',
-                    style: TextStyle(color: C.muted, fontSize: 12),
-                  ),
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.example.mobile_app',
+                  maxZoom: 19,
                 ),
-                for (var i = 0; i < tutors.length; i++)
-                  Positioned(
-                    left: 20 + (i * 53) % w,
-                    top: 40 + (i * 79) % h,
-                    child: GestureDetector(
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => TutorProfileScreen(tutors[i]),
+
+                MarkerLayer(
+                  markers: [
+                    // Current user's GPS location
+                    if (_currentPosition != null)
+                      Marker(
+                        point: LatLng(
+                          _currentPosition!.latitude,
+                          _currentPosition!.longitude,
+                        ),
+                        width: 50,
+                        height: 50,
+                        child: const Icon(
+                          Icons.my_location,
+                          color: C.sea,
+                          size: 38,
                         ),
                       ),
-                      child: Column(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: C.harbor,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              formatTaka(tutors[i].monthlyFee),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
+
+                    // Tutors who have saved their map coordinates
+                    ...widget.tutors
+                        .where(
+                          (tutor) =>
+                              tutor.latitude != null && tutor.longitude != null,
+                        )
+                        .map(
+                          (tutor) => Marker(
+                            point: LatLng(tutor.latitude!, tutor.longitude!),
+                            width: 130,
+                            height: 75,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.location_pin,
+                                  color: Colors.red,
+                                  size: 38,
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(6),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black12,
+                                        blurRadius: 4,
+                                      ),
+                                    ],
+                                  ),
+                                  child: Text(
+                                    tutor.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: C.ink,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const Icon(
-                            Icons.location_on,
-                            color: C.marigold,
-                            size: 30,
-                          ),
-                        ],
+                        ),
+                  ],
+                ),
+
+                RichAttributionWidget(
+                  attributions: [
+                    TextSourceAttribution('© OpenStreetMap contributors'),
+                  ],
+                ),
+              ],
+            ),
+
+            // Location status
+            Positioned(
+              top: 12,
+              left: 12,
+              right: 64,
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withAlpha(235),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _currentPosition != null
+                          ? Icons.location_on
+                          : Icons.location_searching,
+                      color: C.sea,
+                      size: 19,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _loadingLocation
+                            ? 'Getting your location...'
+                            : _locationMessage ?? 'Location unavailable',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: C.ink,
+                        ),
+                      ),
+                    ),
+                    if (_loadingLocation)
+                      const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Recenter button
+            Positioned(
+              right: 12,
+              bottom: 24,
+              child: FloatingActionButton.small(
+                heroTag: 'map_current_location',
+                backgroundColor: Colors.white,
+                foregroundColor: C.harbor,
+                onPressed: _loadingLocation
+                    ? null
+                    : () {
+                        if (_currentPosition == null) {
+                          _determinePosition();
+                        } else {
+                          _moveToCurrentLocation();
+                        }
+                      },
+                child: const Icon(Icons.my_location),
+              ),
+            ),
+
+            if (!_loadingLocation && _currentPosition == null)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 12,
+                child: Material(
+                  color: Colors.white.withAlpha(240),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(
+                      _locationMessage ?? 'Could not get your location.',
+                      style: const TextStyle(color: C.danger, fontSize: 11),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TutorLocationPickerScreen extends StatefulWidget {
+  const TutorLocationPickerScreen({super.key});
+
+  @override
+  State<TutorLocationPickerScreen> createState() =>
+      _TutorLocationPickerScreenState();
+}
+
+class _TutorLocationPickerScreenState extends State<TutorLocationPickerScreen> {
+  final MapController _mapController = MapController();
+
+  static const LatLng _initialCenter = LatLng(22.3569, 91.7832);
+
+  LatLng? _selectedPoint;
+  bool _mapReady = false;
+  bool _gettingLocation = false;
+  bool _saving = false;
+
+  Future<void> _useCurrentLocation() async {
+    setState(() => _gettingLocation = true);
+
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+
+      if (!serviceEnabled) {
+        throw Exception('Please turn on your phone GPS.');
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        throw Exception('Location permission is not available.');
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 20),
+        ),
+      );
+
+      if (!mounted) return;
+
+      final point = LatLng(position.latitude, position.longitude);
+
+      setState(() => _selectedPoint = point);
+
+      if (_mapReady) {
+        _mapController.move(point, 16);
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _gettingLocation = false);
+      }
+    }
+  }
+
+  Future<void> _saveLocation() async {
+    final point = _selectedPoint;
+
+    if (point == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select a location on the map first.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _saving = true);
+
+    try {
+      await Services.tutors.updateMyLocation(
+        latitude: point.latitude,
+        longitude: point.longitude,
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tutor location saved successfully.')),
+      );
+
+      Navigator.pop(context);
+    } on ServiceException catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save location. Please try again.'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final point = _selectedPoint;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Set Tutor Location'),
+        backgroundColor: C.harbor,
+        foregroundColor: Colors.white,
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Select your teaching location',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: C.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Tap anywhere on the map to place your location pin, '
+                    'or use your current GPS location.',
+                    style: TextStyle(color: C.muted, fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _gettingLocation || _saving
+                          ? null
+                          : _useCurrentLocation,
+                      icon: _gettingLocation
+                          ? const SizedBox(
+                              width: 17,
+                              height: 17,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.my_location),
+                      label: Text(
+                        _gettingLocation
+                            ? 'Getting location...'
+                            : 'Use my current location',
                       ),
                     ),
                   ),
-              ],
-            );
-          },
+                ],
+              ),
+            ),
+            Expanded(
+              child: FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: _initialCenter,
+                  initialZoom: 12,
+                  onMapReady: () {
+                    _mapReady = true;
+                  },
+                  onTap: (tapPosition, latLng) {
+                    setState(() => _selectedPoint = latLng);
+                  },
+                ),
+                children: [
+                  TileLayer(
+                    urlTemplate:
+                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.example.mobile_app',
+                    maxZoom: 19,
+                  ),
+                  if (point != null)
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: point,
+                          width: 55,
+                          height: 55,
+                          child: const Icon(
+                            Icons.location_pin,
+                            color: Colors.red,
+                            size: 48,
+                          ),
+                        ),
+                      ],
+                    ),
+                  RichAttributionWidget(
+                    attributions: [
+                      TextSourceAttribution('© OpenStreetMap contributors'),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: C.line)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (point == null)
+                    const Text(
+                      'No location selected. Tap on the map.',
+                      style: TextStyle(color: C.muted),
+                    )
+                  else
+                    Text(
+                      'Latitude: ${point.latitude.toStringAsFixed(6)}\n'
+                      'Longitude: ${point.longitude.toStringAsFixed(6)}',
+                      style: const TextStyle(
+                        color: C.ink,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _saving || point == null
+                          ? null
+                          : _saveLocation,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.save_outlined),
+                      label: Text(_saving ? 'Saving...' : 'Save Location'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: C.harbor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -3459,8 +4151,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() => _nameCheck = _NameCheck.checking);
     _debounce = Timer(const Duration(milliseconds: 500), () async {
       final free = await Services.auth.isUsernameAvailable(v);
-      if (!mounted || token != _token)
+      if (!mounted || token != _token) {
         return; // a newer keystroke replaced this check
+      }
       setState(
         () => _nameCheck = free ? _NameCheck.available : _NameCheck.taken,
       );
@@ -3703,7 +4396,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
-                    value: _area,
+                    initialValue: _area,
                     isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Area in Chattogram',
@@ -3717,7 +4410,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   const SizedBox(height: 14),
                   if (_role == 'student')
                     DropdownButtonFormField<String>(
-                      value: _grade,
+                      initialValue: _grade,
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Grade level',
@@ -3734,7 +4427,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     )
                   else
                     DropdownButtonFormField<String>(
-                      value: _mode,
+                      initialValue: _mode,
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Teaching mode',
@@ -3858,7 +4551,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     DropdownButtonFormField<String?>(
-                      value: d.area,
+                      initialValue: d.area,
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Area in Chattogram',
@@ -3879,7 +4572,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String?>(
-                      value: d.classLevel,
+                      initialValue: d.classLevel,
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Class level',
@@ -4095,12 +4788,13 @@ class _SearchScreenState extends State<SearchScreen> {
     if (p == _q.page) return;
     _q = _q.copy()..page = p;
     _fetch();
-    if (_scroll.hasClients)
+    if (_scroll.hasClients) {
       _scroll.animateTo(
         0,
         duration: const Duration(milliseconds: 250),
         curve: Curves.easeOut,
       );
+    }
   }
 
   Future<void> _openFilters() async {
@@ -4164,8 +4858,9 @@ class _SearchScreenState extends State<SearchScreen> {
       return ErrorView(message: _error!, onRetry: () => _fetch(force: true));
     }
     final r = _result;
-    if (_loading && r == null)
+    if (_loading && r == null) {
       return const LoadingView(label: 'Searching tutors…');
+    }
     if (r == null) return const SizedBox.shrink();
     if (r.items.isEmpty && !_loading) {
       return EmptyView(
@@ -4184,7 +4879,7 @@ class _SearchScreenState extends State<SearchScreen> {
           controller: _scroll,
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
           itemCount: r.items.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 12),
+          separatorBuilder: (_, _) => const SizedBox(height: 12),
           itemBuilder: (_, i) => TutorCard(r.items[i]),
         ),
         if (_loading)
@@ -4284,12 +4979,28 @@ class _SearchScreenState extends State<SearchScreen> {
                       style: const TextStyle(color: C.muted, fontSize: 13),
                     ),
                   ),
-                  IconButton(
-                    tooltip: _mapView ? 'Show list' : 'Show map preview',
-                    onPressed: () => setState(() => _mapView = !_mapView),
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _mapView = !_mapView;
+                      });
+                    },
                     icon: Icon(
                       _mapView ? Icons.view_list : Icons.map_outlined,
                       color: C.harbor,
+                    ),
+                    label: Text(
+                      _mapView ? 'List View' : 'Map View',
+                      style: const TextStyle(
+                        color: C.harbor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
                     ),
                   ),
                 ],
@@ -4448,7 +5159,7 @@ class _BookingSheetState extends State<_BookingSheet> {
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
-                value: _subject,
+                initialValue: _subject,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Subject'),
                 items: widget.tutor.subjects
@@ -4555,14 +5266,58 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
   String? _commentsError, _commentFieldError;
   bool _posting = false, _rating = false;
   int? _myRating;
+  TutorRatingSummary? _ratingSummary;
+  YoutubePlayerController? _introVideoController;
 
   Tutor get t => widget.tutor;
+  String? _youtubeVideoId(String? url) {
+    if (url == null || url.trim().isEmpty) return null;
+
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return null;
+
+    if (uri.host.contains('youtu.be')) {
+      return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
+    }
+
+    final videoId = uri.queryParameters['v'];
+    if (videoId != null && videoId.isNotEmpty) {
+      return videoId;
+    }
+
+    final segments = uri.pathSegments;
+    final index = segments.indexWhere(
+      (s) => ['embed', 'shorts', 'live'].contains(s),
+    );
+
+    if (index >= 0 && index + 1 < segments.length) {
+      return segments[index + 1];
+    }
+
+    return null;
+  }
 
   @override
   void initState() {
     super.initState();
+
+    // Initialize YouTube intro video
+    final videoId = _youtubeVideoId(t.introVideoUrl);
+
+    if (videoId != null) {
+      _introVideoController = YoutubePlayerController.fromVideoId(
+        videoId: videoId,
+        autoPlay: false,
+        params: const YoutubePlayerParams(
+          showControls: true,
+          showFullscreenButton: true,
+        ),
+      );
+    }
+
     _loadComments();
     _loadMyRating();
+    _loadRatingSummary();
   }
 
   @override
@@ -4572,8 +5327,30 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
   }
 
   Future<void> _loadMyRating() async {
-    final r = await Services.tutors.myRating(t.id);
-    if (mounted) setState(() => _myRating = r);
+    try {
+      final r = await Services.tutors.myRating(t.id);
+      if (!mounted) return;
+      setState(() => _myRating = r);
+    } on ServiceException catch (e) {
+      if (!mounted) return;
+      showError(context, e.message);
+    }
+  }
+
+  Future<void> _loadRatingSummary() async {
+    try {
+      final summary = await Services.tutors.ratingSummary(t.id);
+
+      if (!mounted) return;
+
+      setState(() {
+        _ratingSummary = summary;
+        _myRating = summary.myRating;
+      });
+    } on ServiceException catch (e) {
+      if (!mounted) return;
+      showError(context, e.message);
+    }
   }
 
   Future<void> _loadComments() async {
@@ -4628,23 +5405,75 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
 
   Future<void> _rate(int stars) async {
     if (_rating) return;
+
     setState(() => _rating = true);
+
     try {
       await Services.tutors.rate(t.id, stars);
+
       if (!mounted) return;
+
       setState(() {
         _myRating = stars;
         _rating = false;
       });
+
+      await _loadRatingSummary();
+
       showSuccess(
         context,
-        'Thanks! Your $stars-star rating is saved on this device (demo).',
+        'Your $stars-star rating has been saved successfully.',
       );
     } on ServiceException catch (e) {
       if (!mounted) return;
+
       setState(() => _rating = false);
       showError(context, e.message);
     }
+  }
+
+  Widget _buildRatingBreakdownRow(int star) {
+    final count = _ratingSummary?.breakdown[star] ?? 0;
+    final total = _ratingSummary?.totalRatings ?? 0;
+
+    final progress = total == 0 ? 0.0 : count / total;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 18,
+            child: Text(
+              '$star',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const Icon(Icons.star_rounded, color: C.marigold, size: 17),
+          const SizedBox(width: 10),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 8,
+                backgroundColor: C.muted.withValues(alpha: 0.15),
+                valueColor: const AlwaysStoppedAnimation<Color>(C.marigold),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 25,
+            child: Text(
+              '$count',
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontSize: 12, color: C.muted),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _book({DateTime? date, String? slot}) async {
@@ -4809,31 +5638,92 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
             const SizedBox(height: 14),
             const SectionTitle('Intro video'),
             const SizedBox(height: 8),
-            Container(
-              height: 170,
-              decoration: BoxDecoration(
-                color: C.harbor,
+
+            if (_introVideoController != null)
+              ClipRRect(
                 borderRadius: BorderRadius.circular(16),
+                child: YoutubePlayer(
+                  controller: _introVideoController!,
+                  aspectRatio: 16 / 9,
+                ),
+              )
+            else
+              Container(
+                height: 170,
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: C.harbor,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.play_circle_fill, size: 54, color: C.marigold),
+                    SizedBox(height: 6),
+                    Text(
+                      'No intro video available',
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                  ],
+                ),
               ),
-              child: const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.play_circle_fill, size: 54, color: C.marigold),
-                  SizedBox(height: 6),
-                  Text(
-                    'Video placeholder (YouTube player added later)',
-                    style: TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
             const SizedBox(height: 22),
+            const SectionTitle('Tutor Rating'),
+            const SizedBox(height: 8),
+
+            Row(
+              children: [
+                const Icon(Icons.star_rounded, color: C.marigold, size: 32),
+                const SizedBox(width: 6),
+
+                Text(
+                  (_ratingSummary?.averageRating ?? t.rating).toStringAsFixed(
+                    1,
+                  ),
+                  style: const TextStyle(
+                    fontSize: 25,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+
+                const SizedBox(width: 10),
+
+                Text(
+                  '/ 5.0',
+                  style: const TextStyle(color: C.muted, fontSize: 14),
+                ),
+
+                const SizedBox(width: 12),
+
+                Text(
+                  '(${_ratingSummary?.totalRatings ?? t.reviewCount ?? 0} ${(_ratingSummary?.totalRatings ?? t.reviewCount ?? 0) == 1 ? 'rating' : 'ratings'})',
+                  style: const TextStyle(color: C.muted, fontSize: 13),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 18),
+            const SectionTitle('Rating Breakdown'),
+            const SizedBox(height: 8),
+
+            if (_ratingSummary == null)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: LinearProgressIndicator(),
+              )
+            else
+              for (var star = 5; star >= 1; star--)
+                _buildRatingBreakdownRow(star),
+
+            const SizedBox(height: 18),
+
+            const SizedBox(height: 18),
             const SectionTitle('Rate this tutor'),
             const SizedBox(height: 4),
             Text(
               _myRating == null
-                  ? 'Tap a star. Saved on this device only (demo).'
-                  : 'Your rating: $_myRating of 5 (demo)',
+                  ? 'Tap a star to rate this tutor.'
+                  : 'Your rating: $_myRating of 5',
               style: const TextStyle(color: C.muted, fontSize: 13),
             ),
             Row(
@@ -4878,8 +5768,9 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
                     maxLines: 3,
                     textInputAction: TextInputAction.newline,
                     onChanged: (_) {
-                      if (_commentFieldError != null)
+                      if (_commentFieldError != null) {
                         setState(() => _commentFieldError = null);
+                      }
                     },
                     decoration: InputDecoration(
                       hintText: 'Write a comment',
@@ -5069,7 +5960,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
         itemCount: shown.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        separatorBuilder: (_, _) => const SizedBox(height: 12),
         itemBuilder: (_, i) {
           final b = shown[i];
           final (label, color) = _statusStyle(b.status);
@@ -5549,7 +6440,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   ),
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
-                    value: _area,
+                    initialValue: _area,
                     isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Area in Chattogram',
@@ -5564,7 +6455,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   ),
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
-                    value: _grade,
+                    initialValue: _grade,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Grade level'),
                     items: grades
@@ -5729,6 +6620,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   UserProfile? _profile;
   String? _error;
   bool _loggingOut = false;
+  bool _isTutor = false;
 
   @override
   void initState() {
@@ -5738,10 +6630,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _load() async {
     setState(() => _error = null);
+
     try {
       final p = await Services.profile.getProfile();
+
+      bool isTutor = false;
+
+      if (Services.auth is RestAuthService) {
+        final auth = Services.auth as RestAuthService;
+        final user = await auth.getCurrentUser();
+        isTutor = user['role']?.toString() == 'tutor';
+      }
+
       if (!mounted) return;
-      setState(() => _profile = p);
+
+      setState(() {
+        _profile = p;
+        _isTutor = isTutor;
+      });
     } on ServiceException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.message);
@@ -5808,10 +6714,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_error != null)
+    if (_error != null) {
       return SafeArea(
         child: ErrorView(message: _error!, onRetry: _load),
       );
+    }
     final p = _profile;
     if (p == null) return const SafeArea(child: LoadingView());
     return SafeArea(
@@ -5875,6 +6782,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: Column(
                 children: [
                   _row(Icons.edit_outlined, 'Edit profile', onTap: _edit),
+                  if (_isTutor)
+                    _row(
+                      Icons.location_on_outlined,
+                      'Set my tutor location',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const TutorLocationPickerScreen(),
+                        ),
+                      ),
+                    ),
                   _row(
                     Icons.upload_file_outlined,
                     'Upload documents',
@@ -6082,7 +7000,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: subjects.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
                   itemBuilder: (_, i) => Semantics(
                     button: true,
                     label: 'Find ${subjects[i]} tutors',
