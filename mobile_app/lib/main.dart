@@ -297,10 +297,10 @@ class ChatMessage {
 enum SortOption { bestMatch, rating, feeLow, feeHigh, distance }
 
 const sortLabels = {
-  SortOption.bestMatch: 'Best sample match',
-  SortOption.rating: 'Highest rating',
-  SortOption.feeLow: 'Fee: low to high',
-  SortOption.feeHigh: 'Fee: high to low',
+  SortOption.bestMatch: 'Default',
+  SortOption.rating: 'Highest Rating',
+  SortOption.feeLow: 'Lowest Fee',
+  SortOption.feeHigh: 'Highest Fee',
   SortOption.distance: 'Nearest first',
 };
 
@@ -355,7 +355,7 @@ class TutorQuery {
 
   /// Identifies the request this query sends to the API (used to skip duplicates).
   String get requestKey =>
-      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$feeMin|$feeMax|$minRating|$page|$pageSize';
+      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$feeMin|$feeMax|$minRating|$sort|$page|$pageSize';
 
   /// Filters set in the filter sheet (subject, keyword and sort are separate controls).
   int get activeFilterCount =>
@@ -1667,7 +1667,7 @@ class ApiTutorService implements TutorService {
 
   final http.Client _client;
 
-  /// The API has no sort parameter, so "top rated" sorts this many results.
+  /// Fetch a bounded set for the top-rated section.
   static const _topRatedPool = 20;
 
   @override
@@ -1678,6 +1678,13 @@ class ApiTutorService implements TutorService {
     minFee: q.feeMin,
     maxFee: q.feeMax,
     minRating: q.minRating > 0 ? q.minRating : null,
+    sort: switch (q.sort) {
+      SortOption.feeLow => 'fee_asc',
+      SortOption.feeHigh => 'fee_desc',
+      SortOption.bestMatch ||
+      SortOption.rating ||
+      SortOption.distance => 'rating_desc',
+    },
     page: q.page,
     limit: q.pageSize,
   );
@@ -1881,6 +1888,7 @@ class ApiTutorService implements TutorService {
     int minFee = TutorQuery.feeFloor,
     int maxFee = TutorQuery.feeCeil,
     double? minRating,
+    String sort = 'rating_desc',
     required int page,
     required int limit,
   }) async {
@@ -1904,6 +1912,7 @@ class ApiTutorService implements TutorService {
       'min_fee': '$minFee',
       'max_fee': '$maxFee',
       'min_rating': ?rating,
+      'sort': sort,
       'page': '$page',
       'limit': '$limit',
     });
@@ -4531,6 +4540,7 @@ class _FilterSheetState extends State<_FilterSheet> {
       ..feeMin = TutorQuery.feeFloor
       ..feeMax = TutorQuery.feeCeil
       ..minRating = 0
+      ..sort = SortOption.bestMatch
       ..maxDistanceKm = null
       ..verifiedOnly = false;
   });
@@ -4690,6 +4700,30 @@ class _FilterSheetState extends State<_FilterSheet> {
                           ? 'Any'
                           : '${d.minRating.toStringAsFixed(0)} stars',
                       onChanged: (v) => setState(() => d.minRating = v),
+                    ),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<SortOption>(
+                      initialValue: d.sort,
+                      decoration: const InputDecoration(
+                        labelText: 'Sort tutors by',
+                      ),
+                      items: [
+                        for (final option in [
+                          SortOption.rating,
+                          SortOption.feeLow,
+                          SortOption.feeHigh,
+                          SortOption.bestMatch,
+                        ])
+                          DropdownMenuItem(
+                            value: option,
+                            child: Text(sortLabels[option]!),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => d.sort = value);
+                        }
+                      },
                     ),
                     const SizedBox(height: 16),
                     Opacity(

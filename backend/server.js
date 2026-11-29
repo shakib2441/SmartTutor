@@ -131,9 +131,25 @@ app.get('/api/tutors', async (req, res) => {
             min_fee,
             max_fee,
             min_rating,
+            sort = 'rating_desc',
             page = '1',
             limit = '10',
         } = req.query;
+
+        const sortOrders = new Map([
+            ['rating_desc', 'rating DESC, id ASC'],
+            ['fee_asc', 'monthly_fee ASC, id ASC'],
+            ['fee_desc', 'monthly_fee DESC, id ASC'],
+        ]);
+        const orderBy =
+            typeof sort === 'string' ? sortOrders.get(sort) : undefined;
+
+        if (!orderBy) {
+            return res.status(400).json({
+                success: false,
+                message: 'sort must be rating_desc, fee_asc, or fee_desc',
+            });
+        }
 
         const parseFee = (value) => {
             if (value === undefined) {
@@ -287,7 +303,7 @@ app.get('/api/tutors', async (req, res) => {
     ) AS review_count
  FROM tutors
  WHERE ${whereClause}
- ORDER BY rating DESC, id ASC
+ ORDER BY ${orderBy}
  LIMIT $${values.length + 1}
  OFFSET $${values.length + 2}`,
             queryValues
@@ -303,6 +319,7 @@ app.get('/api/tutors', async (req, res) => {
                 min_fee: minFee === undefined ? null : minFee,
                 max_fee: maxFee === undefined ? null : maxFee,
                 min_rating: minRating === undefined ? null : minRating,
+                sort,
             },
             pagination: {
                 page: pageNumber,
