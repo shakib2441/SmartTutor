@@ -130,6 +130,7 @@ app.get('/api/tutors', async (req, res) => {
             location,
             min_fee,
             max_fee,
+            min_rating,
             page = '1',
             limit = '10',
         } = req.query;
@@ -152,6 +153,21 @@ app.get('/api/tutors', async (req, res) => {
 
         const minFee = parseFee(min_fee);
         const maxFee = parseFee(max_fee);
+        const minRating = (() => {
+            if (min_rating === undefined) {
+                return undefined;
+            }
+
+            if (
+                typeof min_rating !== 'string' ||
+                !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(min_rating.trim())
+            ) {
+                return NaN;
+            }
+
+            const rating = Number(min_rating);
+            return Number.isFinite(rating) && rating <= 5 ? rating : NaN;
+        })();
 
         if (min_fee !== undefined && !Number.isFinite(minFee)) {
             return res.status(400).json({
@@ -164,6 +180,13 @@ app.get('/api/tutors', async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: 'max_fee must be a non-negative number',
+            });
+        }
+
+        if (min_rating !== undefined && !Number.isFinite(minRating)) {
+            return res.status(400).json({
+                success: false,
+                message: 'min_rating must be a number between 0 and 5',
             });
         }
 
@@ -222,6 +245,11 @@ app.get('/api/tutors', async (req, res) => {
             conditions.push(`monthly_fee <= $${values.length}`);
         }
 
+        if (minRating !== undefined && minRating > 0) {
+            values.push(minRating);
+            conditions.push(`rating >= $${values.length}`);
+        }
+
         const whereClause = conditions.join(' AND ');
 
         const countResult = await pool.query(
@@ -274,6 +302,7 @@ app.get('/api/tutors', async (req, res) => {
                 location: location || null,
                 min_fee: minFee === undefined ? null : minFee,
                 max_fee: maxFee === undefined ? null : maxFee,
+                min_rating: minRating === undefined ? null : minRating,
             },
             pagination: {
                 page: pageNumber,

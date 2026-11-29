@@ -355,7 +355,7 @@ class TutorQuery {
 
   /// Identifies the request this query sends to the API (used to skip duplicates).
   String get requestKey =>
-      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$feeMin|$feeMax|$page|$pageSize';
+      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$feeMin|$feeMax|$minRating|$page|$pageSize';
 
   /// Filters set in the filter sheet (subject, keyword and sort are separate controls).
   int get activeFilterCount =>
@@ -1677,6 +1677,7 @@ class ApiTutorService implements TutorService {
     location: q.area,
     minFee: q.feeMin,
     maxFee: q.feeMax,
+    minRating: q.minRating > 0 ? q.minRating : null,
     page: q.page,
     limit: q.pageSize,
   );
@@ -1879,12 +1880,14 @@ class ApiTutorService implements TutorService {
     String? location,
     int minFee = TutorQuery.feeFloor,
     int maxFee = TutorQuery.feeCeil,
+    double? minRating,
     required int page,
     required int limit,
   }) async {
     final cl = _clean(classLevel, 'class level');
     final sub = _clean(subject, 'subject');
     final loc = _clean(location, 'location');
+    final rating = minRating?.toString();
     if (page < 1) {
       throw const ServiceException('Page number must be 1 or more.');
     }
@@ -1900,6 +1903,7 @@ class ApiTutorService implements TutorService {
       'location': ?loc,
       'min_fee': '$minFee',
       'max_fee': '$maxFee',
+      'min_rating': ?rating,
       'page': '$page',
       'limit': '$limit',
     });
@@ -4599,7 +4603,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                     ),
                     const SizedBox(height: 16),
                     const DemoBanner(
-                      'Distance, mode, rating and verified filters are not supported by the server yet, so they are switched off for now.',
+                      'Distance, mode and verified filters are not supported by the server yet, so they are switched off for now.',
                     ),
                     const SizedBox(height: 12),
                     Opacity(
@@ -4673,28 +4677,27 @@ class _FilterSheetState extends State<_FilterSheet> {
                       }),
                     ),
                     const SizedBox(height: 16),
+                    Text(
+                      'Minimum rating: ${d.minRating == 0 ? 'any' : '${d.minRating.toStringAsFixed(0)} stars and above'}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    Slider(
+                      value: d.minRating,
+                      min: 0,
+                      max: 5,
+                      divisions: 5,
+                      label: d.minRating == 0
+                          ? 'Any'
+                          : '${d.minRating.toStringAsFixed(0)} stars',
+                      onChanged: (v) => setState(() => d.minRating = v),
+                    ),
+                    const SizedBox(height: 16),
                     Opacity(
                       opacity: .45,
                       child: IgnorePointer(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              d.minRating == 0
-                                  ? 'Rating: any'
-                                  : 'Rating: ${d.minRating.toStringAsFixed(1)} and above',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Slider(
-                              value: d.minRating,
-                              min: 0,
-                              max: 5,
-                              divisions: 10,
-                              label: d.minRating.toStringAsFixed(1),
-                              onChanged: (v) => setState(() => d.minRating = v),
-                            ),
                             SwitchListTile(
                               contentPadding: EdgeInsets.zero,
                               title: const Text('Sample verified badge only'),
@@ -4852,7 +4855,7 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       if (_q.minRating > 0)
         chip(
-          '${_q.minRating.toStringAsFixed(1)}+ rating',
+          '${_q.minRating.toStringAsFixed(0)}+ rating',
           () => _apply((q) => q.minRating = 0),
         ),
       if (_q.maxDistanceKm != null)
