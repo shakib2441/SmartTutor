@@ -11,6 +11,8 @@ typedef TutorSocketFactory = io.Socket Function(
   Map<String, dynamic> options,
 );
 
+const _logPrefix = '[SmartTutor Realtime]';
+
 class TutorRealtimeService {
   TutorRealtimeService({
     required this.tokenProvider,
@@ -34,20 +36,45 @@ class TutorRealtimeService {
   }
 
   Future<void> joinTutor(int tutorId) async {
-    if (_disposed || tutorId < 1) return;
+    if (_disposed || tutorId < 1) {
+      debugPrint(
+        '$_logPrefix Skipping room join for invalid/disposed tutor $tutorId.',
+      );
+      return;
+    }
     if (_tutorId == tutorId && _socket != null) return;
     await leaveTutor();
     final generation = ++_joinGeneration;
-    final token = await tokenProvider();
+    String? token;
+    try {
+      token = await tokenProvider();
+    } catch (error) {
+      debugPrint(
+        '$_logPrefix Authentication token lookup failed for tutor $tutorId '
+        '(${error.runtimeType}).',
+      );
+      return;
+    }
     if (_disposed ||
         generation != _joinGeneration ||
         token == null ||
         token.isEmpty) {
+      if (!_disposed && generation == _joinGeneration) {
+        debugPrint(
+          '$_logPrefix Connection skipped for tutor $tutorId: no stored JWT is available.',
+        );
+      }
       return;
     }
 
     final base = Uri.parse(ApiConfig.baseUrl);
-    final url = base.replace(path: '', query: null, fragment: null).toString();
+    final url = base
+        .replace(path: '', query: null, fragment: null, userInfo: '')
+        .toString();
+    debugPrint(
+      '$_logPrefix Connecting to $url for tutor $tutorId '
+      '(transports: websocket, polling).',
+    );
     final socket = _socketFactory(url, {
       'transports': ['websocket', 'polling'],
       'auth': {'token': token},
@@ -56,23 +83,67 @@ class TutorRealtimeService {
     });
     _socket = socket;
     _tutorId = tutorId;
-    socket.on('connect', (_) => socket.emit('tutor:join', tutorId));
+    socket.on('connect', (_) {
+      debugPrint('$_logPrefix Connected for tutor $tutorId.');
+      _joinRoom(socket, tutorId);
+    });
     socket.on('comment:created', _handleComment);
     socket.on('connect_error', (error) {
-      debugPrint('Tutor realtime connection failed: $error');
+      debugPrint('$_logPrefix Connection failed for tutor $tutorId: $error');
     });
     socket.on('disconnect', (reason) {
-      debugPrint('Tutor realtime disconnected: $reason');
+      debugPrint('$_logPrefix Disconnected for tutor $tutorId: $reason');
     });
     socket.connect();
   }
 
+  void _joinRoom(io.Socket socket, int tutorId) {
+    debugPrint('$_logPrefix Sending tutor:join for tutor $tutorId.');
+    socket.emitWithAck(
+      'tutor:join',
+      tutorId,
+      ack: (response) {
+        if (_socket != socket || _tutorId != tutorId || _disposed) {
+          debugPrint(
+            '$_logPrefix Ignored stale tutor:join acknowledgement for tutor $tutorId.',
+          );
+          return;
+        }
+        if (response is Map && response['success'] == true) {
+          debugPrint('$_logPrefix Joined room tutor:$tutorId.');
+        } else {
+          debugPrint(
+            '$_logPrefix Failed to join room tutor:$tutorId: $response',
+          );
+        }
+      },
+    );
+  }
+
   void _handleComment(Object? payload) {
-    if (_disposed || payload is! Map) return;
+    if (_disposed) return;
+    if (payload is! Map) {
+      debugPrint('$_logPrefix Ignored malformed comment:created payload.');
+      return;
+    }
     final tutorId = int.tryParse(payload['tutorId']?.toString() ?? '');
-    if (tutorId != _tutorId) return;
+    if (tutorId != _tutorId) {
+      debugPrint(
+        '$_logPrefix Ignored comment:created for tutor $tutorId; '
+        'active tutor is $_tutorId.',
+      );
+      return;
+    }
     final comment = parseCommentEvent(payload);
-    if (comment != null && !_comments.isClosed) _comments.add(comment);
+    if (comment == null) {
+      debugPrint('$_logPrefix Ignored malformed comment:created payload.');
+      return;
+    }
+    debugPrint(
+      '$_logPrefix Received comment:created for tutor $tutorId '
+      '(comment ${comment.id}).',
+    );
+    if (!_comments.isClosed) _comments.add(comment);
   }
 
   Future<void> leaveTutor() async {
@@ -84,7 +155,30 @@ class TutorRealtimeService {
     if (socket == null) return;
     socket.off('comment:created');
     if (socket.connected && tutorId != null) {
-      socket.emit('tutor:leave', tutorId);
+      debugPrint('$_logPrefix Sending tutor:leave for tutor $tutorId.');
+      final acknowledged = Completer<void>();
+      socket.emitWithAck(
+        'tutor:leave',
+        tutorId,
+        ack: (response) {
+          if (response is Map && response['success'] == true) {
+            debugPrint('$_logPrefix Left room tutor:$tutorId.');
+          } else {
+            debugPrint(
+              '$_logPrefix Failed to leave room tutor:$tutorId: $response',
+            );
+          }
+          if (!acknowledged.isCompleted) acknowledged.complete();
+        },
+      );
+      try {
+        await acknowledged.future.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        debugPrint(
+          '$_logPrefix Timed out waiting for tutor:leave acknowledgement '
+          'for tutor $tutorId.',
+        );
+      }
     }
     socket.disconnect();
     socket.dispose();
