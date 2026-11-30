@@ -23,8 +23,10 @@ const { Server: SocketIOServer } = require('socket.io');
 const { attachRealtimeHandlers } = require('./realtime');
 const { createTutorCommentPostHandler } = require('./tutor-comments');
 const { createCommentReactionHandler } = require('./comment-reactions');
+const { createTutorGraphqlHandler } = require('./graphql-api');
 
 app.use(express.json());
+app.post('/graphql', createTutorGraphqlHandler(pool));
 
 /**
  * JWT authentication middleware
