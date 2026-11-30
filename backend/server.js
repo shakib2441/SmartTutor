@@ -24,6 +24,8 @@ const { attachRealtimeHandlers } = require('./realtime');
 const { createTutorCommentPostHandler } = require('./tutor-comments');
 const { createCommentReactionHandler } = require('./comment-reactions');
 const { createTutorGraphqlHandler } = require('./graphql-api');
+const { createTutorProfileImageStorage } = require('./tutor-profile-image-storage');
+const { createTutorProfileImageHandlers } = require('./tutor-profile-images');
 
 app.use(express.json());
 app.post('/graphql', createTutorGraphqlHandler(pool));
@@ -96,6 +98,28 @@ function requireAuth(req, res, next) {
         });
     }
 }
+
+const tutorProfileImageStorage = createTutorProfileImageStorage();
+const tutorProfileImageHandlers = createTutorProfileImageHandlers(
+    pool,
+    tutorProfileImageStorage
+);
+
+app.post(
+    '/api/tutors/me/profile-image',
+    requireAuth,
+    tutorProfileImageHandlers.uploadMiddleware,
+    tutorProfileImageHandlers.uploadImage
+);
+app.delete(
+    '/api/tutors/me/profile-image',
+    requireAuth,
+    tutorProfileImageHandlers.deleteImage
+);
+app.get(
+    '/api/tutor-profile-images/:key',
+    tutorProfileImageHandlers.getImage
+);
 
 
 // Basic route
@@ -350,6 +374,7 @@ app.get('/api/tutors', async (req, res) => {
     t.education,
     t.experience_years,
     t.intro_video_url,
+    t.profile_image_key,
     t.latitude,
     t.longitude,
     u.teaching_mode,
@@ -507,7 +532,7 @@ app.post('/api/tutors/me', requireAuth, async (req, res) => {
  RETURNING id, user_id, name, subject, class_level,
            location, monthly_fee, rating, is_available,
            education, experience_years, intro_video_url,
-           latitude, longitude`,
+           profile_image_key, latitude, longitude`,
             [
                 userId,
                 full_name,
@@ -571,6 +596,7 @@ app.get('/api/tutors/me', requireAuth, async (req, res) => {
                 education,
                 experience_years,
                 intro_video_url,
+                profile_image_key,
                 latitude,
                 longitude,
                 (

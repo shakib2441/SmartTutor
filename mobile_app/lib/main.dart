@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -103,6 +104,7 @@ class Tutor {
   final double rating;
   final bool isAvailable;
   final String? classLevel;
+  final String? profileImageKey;
 
   // ── Not provided by the API ──
   final String? mode, education, bio, introVideoUrl;
@@ -126,6 +128,7 @@ class Tutor {
     required this.rating,
     this.isAvailable = true,
     this.classLevel,
+    this.profileImageKey,
     this.mode,
     this.education,
     this.bio,
@@ -161,6 +164,7 @@ class Tutor {
       reviewCount: _asInt(json['review_count']) ?? 0,
       isAvailable: _asBool(json['is_available']),
       classLevel: _asText(json['class_level']),
+      profileImageKey: _asText(json['profile_image_key']),
       mode: _asText(json['teaching_mode']),
       education: _asText(json['education']),
       introVideoUrl: _asText(json['intro_video_url']),
@@ -168,6 +172,50 @@ class Tutor {
       latitude: _asDouble(json['latitude']),
       longitude: _asDouble(json['longitude']),
     );
+  }
+
+  String? get profileImageUrl => tutorProfileImageUrl(profileImageKey);
+}
+
+String? tutorProfileImageUrl(String? key) {
+  final cleanKey = key?.trim();
+  if (cleanKey == null || cleanKey.isEmpty) return null;
+  return ApiConfig.uri(
+    '/api/tutor-profile-images/${Uri.encodeComponent(cleanKey)}',
+  ).toString();
+}
+
+class TutorProfileImage {
+  final String key;
+  final String url;
+
+  const TutorProfileImage({required this.key, required this.url});
+
+  factory TutorProfileImage.fromJson(Map<String, dynamic> json) {
+    final key = _asText(json['profile_image_key']);
+    final rawUrl = _asText(json['image_url']);
+    if (key == null || rawUrl == null) {
+      throw const FormatException('Profile image response is incomplete.');
+    }
+
+    final parsedUrl = Uri.tryParse(rawUrl);
+    if (parsedUrl == null) {
+      throw const FormatException('Profile image URL is invalid.');
+    }
+    if (parsedUrl.hasScheme) {
+      if (!['http', 'https'].contains(parsedUrl.scheme)) {
+        throw const FormatException('Profile image URL is invalid.');
+      }
+      return TutorProfileImage(key: key, url: parsedUrl.toString());
+    }
+    if (parsedUrl.hasAuthority || parsedUrl.path.isEmpty) {
+      throw const FormatException('Profile image URL is invalid.');
+    }
+
+    final path = parsedUrl.path.startsWith('/')
+        ? parsedUrl.path
+        : '/${parsedUrl.path}';
+    return TutorProfileImage(key: key, url: ApiConfig.uri(path).toString());
   }
 }
 
@@ -627,6 +675,12 @@ abstract class AuthService {
 abstract class TutorService {
   Future<List<Tutor>> topRated({int limit = 4});
   Future<PagedResult<Tutor>> search(TutorQuery query);
+  Future<Tutor?> myTutorProfile();
+  Future<TutorProfileImage> uploadMyProfileImage({
+    required Uint8List bytes,
+    required String filename,
+  });
+  Future<void> deleteMyProfileImage();
   Future<List<TutorComment>> comments(int tutorId);
   Future<TutorComment> addComment(int tutorId, String text);
   Future<TutorComment> react(int tutorId, String commentId, Reaction reaction);
@@ -1276,6 +1330,22 @@ class MockTutorService implements TutorService {
   }
 
   @override
+  Future<Tutor?> myTutorProfile() async => null;
+
+  @override
+  Future<TutorProfileImage> uploadMyProfileImage({
+    required Uint8List bytes,
+    required String filename,
+  }) async => throw const ServiceException(
+    'Profile image upload is available only with a connected tutor account.',
+  );
+
+  @override
+  Future<void> deleteMyProfileImage() async => throw const ServiceException(
+    'Profile image removal is available only with a connected tutor account.',
+  );
+
+  @override
   Future<PagedResult<Tutor>> search(TutorQuery q) async {
     await _delay(450);
     final kw = q.keyword.trim().toLowerCase();
@@ -1735,6 +1805,159 @@ class ApiTutorService implements TutorService {
     final r = await _fetchPage(page: 1, limit: _topRatedPool);
     final list = [...r.items]..sort((a, b) => b.rating.compareTo(a.rating));
     return list.take(limit).toList();
+  }
+
+  @override
+  Future<Tutor?> myTutorProfile() async {
+    final response = await _authenticatedGet(ApiConfig.uri('/api/tutors/me'));
+    if (response.statusCode == 404) return null;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw await _profileImageHttpError(response);
+    }
+
+    final body = _decode(response.bodyBytes);
+    if (body is! Map<String, dynamic> ||
+        body['success'] != true ||
+        body['tutor'] is! Map<String, dynamic>) {
+      throw const ServiceException('Invalid tutor profile response.');
+    }
+    try {
+      return Tutor.fromJson(body['tutor'] as Map<String, dynamic>);
+    } on FormatException {
+      throw const ServiceException('Invalid tutor profile response.');
+    }
+  }
+
+  static const int maxProfileImageBytes = 5 * 1024 * 1024;
+
+  @override
+  Future<TutorProfileImage> uploadMyProfileImage({
+    required Uint8List bytes,
+    required String filename,
+  }) async {
+    if (bytes.isEmpty) {
+      throw const ServiceException('Choose an image before uploading.');
+    }
+    if (bytes.length > maxProfileImageBytes) {
+      throw const ServiceException('Choose an image that is 5 MB or smaller.');
+    }
+
+    final authHeaders = await _authHeaders();
+    final request = http.MultipartRequest(
+      'POST',
+      ApiConfig.uri('/api/tutors/me/profile-image'),
+    )..headers.addAll(authHeaders);
+    final selectedName = filename.split(RegExp(r'[/\\]')).last;
+    final safeName = selectedName.replaceAll(RegExp(r'[\r\n"]'), '_').trim();
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'image',
+        bytes,
+        filename: safeName.isEmpty ? 'profile-image' : safeName,
+      ),
+    );
+
+    try {
+      final streamed = await _client
+          .send(request)
+          .timeout(ApiConfig.requestTimeout);
+      final response = await http.Response.fromStream(streamed);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw await _profileImageHttpError(response);
+      }
+
+      final body = _decode(response.bodyBytes);
+      if (body is! Map<String, dynamic> || body['success'] != true) {
+        throw const ServiceException('Invalid profile image response.');
+      }
+      try {
+        return TutorProfileImage.fromJson(body);
+      } on FormatException {
+        throw const ServiceException('Invalid profile image response.');
+      }
+    } on ServiceException {
+      rethrow;
+    } on TimeoutException {
+      throw const ServiceException(
+        'The upload took too long. Check your connection and try again.',
+      );
+    } on http.ClientException {
+      throw ServiceException(
+        'Could not reach the server at ${ApiConfig.baseUrl}. Check your connection.',
+      );
+    } catch (_) {
+      throw const ServiceException(
+        'Could not upload the image. Check your connection and try again.',
+      );
+    }
+  }
+
+  @override
+  Future<void> deleteMyProfileImage() async {
+    try {
+      final response = await _client
+          .delete(
+            ApiConfig.uri('/api/tutors/me/profile-image'),
+            headers: await _authHeaders(),
+          )
+          .timeout(ApiConfig.requestTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw await _profileImageHttpError(response);
+      }
+      final body = _decode(response.bodyBytes);
+      if (body is! Map<String, dynamic> || body['success'] != true) {
+        throw const ServiceException('Invalid image removal response.');
+      }
+    } on ServiceException {
+      rethrow;
+    } on TimeoutException {
+      throw const ServiceException(
+        'The request took too long. Check your connection and try again.',
+      );
+    } on http.ClientException {
+      throw ServiceException(
+        'Could not reach the server at ${ApiConfig.baseUrl}. Check your connection.',
+      );
+    } catch (_) {
+      throw const ServiceException(
+        'Could not remove the image. Check your connection and try again.',
+      );
+    }
+  }
+
+  Future<ServiceException> _profileImageHttpError(
+    http.Response response,
+  ) async {
+    if (response.statusCode == 401) {
+      final auth = Services.auth;
+      if (auth is RestAuthService) await auth.logout();
+      return const ServiceException(
+        'Your session has expired. Please log in again.',
+      );
+    }
+    if (response.statusCode == 413) {
+      return const ServiceException('Choose an image that is 5 MB or smaller.');
+    }
+    if (response.statusCode >= 500) {
+      return const ServiceException(
+        'The server could not complete the image request. Please try again.',
+      );
+    }
+
+    try {
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      if (body is Map && body['message'] is String) {
+        final message = (body['message'] as String).trim();
+        if (message.isNotEmpty && message.length <= 200) {
+          return ServiceException(message);
+        }
+      }
+    } catch (_) {
+      // Use the safe status-based message below.
+    }
+    return ServiceException(
+      'The image request was rejected (HTTP ${response.statusCode}).',
+    );
   }
 
   // Real backend: fetch tutor comments.
@@ -2536,7 +2759,15 @@ class ResponsiveCenter extends StatelessWidget {
 class Avatar extends StatelessWidget {
   final String name;
   final double size;
-  const Avatar(this.name, {super.key, this.size = 56});
+  final String? imageUrl;
+  final Uint8List? imageBytes;
+  const Avatar(
+    this.name, {
+    super.key,
+    this.size = 56,
+    this.imageUrl,
+    this.imageBytes,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -2545,13 +2776,56 @@ class Avatar extends StatelessWidget {
         .split(RegExp(r'\s+'))
         .where((e) => e.isNotEmpty)
         .toList();
-    final initials = parts.take(2).map((e) => e[0].toUpperCase()).join();
+    final initialsText = parts.take(2).map((e) => e[0].toUpperCase()).join();
     final shade = [
       C.sea,
       C.harbor,
       const Color(0xFF3F6C8F),
       const Color(0xFF2C7A6B),
     ][name.length % 4];
+    Widget initialsFallback() => Text(
+      initialsText,
+      style: TextStyle(
+        color: Colors.white,
+        fontWeight: FontWeight.w700,
+        fontSize: size * 0.34,
+      ),
+    );
+
+    final image = imageBytes != null
+        ? Image.memory(
+            imageBytes!,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => initialsFallback(),
+          )
+        : imageUrl != null && imageUrl!.trim().isNotEmpty
+        ? Image.network(
+            imageUrl!,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => initialsFallback(),
+            loadingBuilder: (context, child, progress) => progress == null
+                ? child
+                : SizedBox(
+                    width: size,
+                    height: size,
+                    child: Center(
+                      child: SizedBox(
+                        width: size * 0.28,
+                        height: size * 0.28,
+                        child: const CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+          )
+        : null;
+
     return Container(
       width: size,
       height: size,
@@ -2559,15 +2833,13 @@ class Avatar extends StatelessWidget {
         color: shade,
         borderRadius: BorderRadius.circular(size * 0.3),
       ),
-      alignment: Alignment.center,
-      child: Text(
-        initials,
-        style: TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.w700,
-          fontSize: size * 0.34,
-        ),
-      ),
+      clipBehavior: Clip.antiAlias,
+      child: image == null
+          ? Center(child: initialsFallback())
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(size * 0.3),
+              child: image,
+            ),
     );
   }
 }
@@ -2660,7 +2932,7 @@ class TutorCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Avatar(t.name),
+              Avatar(t.name, imageUrl: t.profileImageUrl),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -5038,8 +5310,8 @@ class _SearchScreenState extends State<SearchScreen> {
                 itemBuilder: (_, i) {
                   final tutor = r.items[i];
                   final firstAppearance = _animatedTutorIds.add(tutor.id);
-                  final disableAnimations =
-                      MediaQuery.of(context).disableAnimations;
+                  final disableAnimations = MediaQuery.of(context)
+                      .disableAnimations;
                   return _TutorCardEntrance(
                     key: ValueKey<int>(tutor.id),
                     animate: firstAppearance && !disableAnimations,
@@ -5844,7 +6116,7 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
             ],
             Row(
               children: [
-                Avatar(t.name, size: 84),
+                Avatar(t.name, size: 84, imageUrl: t.profileImageUrl),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(
@@ -6311,7 +6583,11 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 children: [
                   Row(
                     children: [
-                      Avatar(b.tutor.name, size: 48),
+                      Avatar(
+                        b.tutor.name,
+                        size: 48,
+                        imageUrl: b.tutor.profileImageUrl,
+                      ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -6655,7 +6931,19 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 // ───────── screens/edit_profile_screen.dart ─────────
 class EditProfileScreen extends StatefulWidget {
   final UserProfile profile;
-  const EditProfileScreen(this.profile, {super.key});
+  final bool isTutor;
+  final String? tutorImageKey;
+  final String? tutorImageUrl;
+  final ValueChanged<TutorProfileImage?>? onTutorImageChanged;
+
+  const EditProfileScreen(
+    this.profile, {
+    super.key,
+    this.isTutor = false,
+    this.tutorImageKey,
+    this.tutorImageUrl,
+    this.onTutorImageChanged,
+  });
 
   @override
   State<EditProfileScreen> createState() => _EditProfileScreenState();
@@ -6669,6 +6957,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late final _phone = TextEditingController(text: widget.profile.phone);
   late String? _area = widget.profile.area;
   late String? _grade = widget.profile.grade;
+  late String? _tutorImageKey = widget.tutorImageKey;
+  late String? _tutorImageUrl = widget.tutorImageUrl;
+  final _imagePicker = ImagePicker();
+  Uint8List? _selectedImageBytes;
+  String? _selectedImageName;
+  bool _imageBusy = false;
   bool _saving = false;
 
   @override
@@ -6677,6 +6971,102 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       c.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _chooseTutorImage() async {
+    if (_saving || _imageBusy) return;
+    setState(() => _imageBusy = true);
+    try {
+      final selected = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 2000,
+        maxHeight: 2000,
+        imageQuality: 90,
+      );
+      if (selected == null || !mounted) return;
+
+      final bytes = await selected.readAsBytes();
+      if (!mounted) return;
+      if (bytes.isEmpty) {
+        showError(
+          context,
+          'The selected image is empty. Choose another image.',
+        );
+        return;
+      }
+      if (bytes.length > ApiTutorService.maxProfileImageBytes) {
+        showError(context, 'Choose an image that is 5 MB or smaller.');
+        return;
+      }
+
+      setState(() {
+        _selectedImageBytes = bytes;
+        _selectedImageName = selected.name;
+      });
+    } catch (_) {
+      if (mounted) {
+        showError(
+          context,
+          'Could not open the selected image. Please try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _imageBusy = false);
+    }
+  }
+
+  Future<void> _uploadTutorImage() async {
+    final bytes = _selectedImageBytes;
+    if (bytes == null || _saving || _imageBusy) return;
+    setState(() => _imageBusy = true);
+    try {
+      final image = await Services.tutors.uploadMyProfileImage(
+        bytes: bytes,
+        filename: _selectedImageName ?? 'profile-image',
+      );
+      widget.onTutorImageChanged?.call(image);
+      if (!mounted) return;
+      setState(() {
+        _tutorImageKey = image.key;
+        _tutorImageUrl = image.url;
+        _selectedImageBytes = null;
+        _selectedImageName = null;
+      });
+      showSuccess(context, 'Profile image updated.');
+    } on ServiceException catch (error) {
+      if (mounted) showError(context, error.message);
+    } catch (_) {
+      if (mounted) {
+        showError(context, 'Could not upload the image. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _imageBusy = false);
+    }
+  }
+
+  Future<void> _removeTutorImage() async {
+    if (_tutorImageKey == null || _saving || _imageBusy) return;
+    setState(() => _imageBusy = true);
+    try {
+      await Services.tutors.deleteMyProfileImage();
+      widget.onTutorImageChanged?.call(null);
+      if (!mounted) return;
+      setState(() {
+        _tutorImageKey = null;
+        _tutorImageUrl = null;
+        _selectedImageBytes = null;
+        _selectedImageName = null;
+      });
+      showSuccess(context, 'Profile image removed.');
+    } on ServiceException catch (error) {
+      if (mounted) showError(context, error.message);
+    } catch (_) {
+      if (mounted) {
+        showError(context, 'Could not remove the image. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _imageBusy = false);
+    }
   }
 
   Future<void> _save() async {
@@ -6720,6 +7110,103 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (widget.isTutor) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: C.line),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Profile photo',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: C.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Avatar(
+                                widget.profile.fullName,
+                                size: 76,
+                                imageUrl: _selectedImageBytes == null
+                                    ? _tutorImageUrl ??
+                                          tutorProfileImageUrl(_tutorImageKey)
+                                    : null,
+                                imageBytes: _selectedImageBytes,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _selectedImageBytes == null
+                                          ? 'Use a clear JPEG, PNG, or WebP image.'
+                                          : _selectedImageName ??
+                                                'Selected image',
+                                      style: const TextStyle(
+                                        color: C.muted,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    OutlinedButton.icon(
+                                      onPressed: _imageBusy || _saving
+                                          ? null
+                                          : _chooseTutorImage,
+                                      icon: const Icon(
+                                        Icons.photo_library_outlined,
+                                      ),
+                                      label: Text(
+                                        _selectedImageBytes == null
+                                            ? 'Choose photo'
+                                            : 'Choose another',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_imageBusy) ...[
+                            const SizedBox(height: 8),
+                            const LinearProgressIndicator(),
+                          ],
+                          if (_selectedImageBytes != null) ...[
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                              onPressed: _imageBusy || _saving
+                                  ? null
+                                  : _uploadTutorImage,
+                              icon: const Icon(Icons.cloud_upload_outlined),
+                              label: const Text('Upload image'),
+                            ),
+                          ],
+                          if (_tutorImageKey != null) ...[
+                            const SizedBox(height: 4),
+                            TextButton.icon(
+                              onPressed: _imageBusy || _saving
+                                  ? null
+                                  : _removeTutorImage,
+                              style: TextButton.styleFrom(
+                                foregroundColor: C.danger,
+                              ),
+                              icon: const Icon(Icons.delete_outline),
+                              label: const Text('Remove image'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
                   const DemoBanner(
                     'Changing your email or phone does not currently trigger a new verification check.',
                   ),
@@ -6946,6 +7433,8 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   UserProfile? _profile;
+  String? _tutorImageKey;
+  String? _tutorImageUrl;
   String? _error;
   bool _loggingOut = false;
   bool _isTutor = false;
@@ -6969,12 +7458,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
         final user = await auth.getCurrentUser();
         isTutor = user['role']?.toString() == 'tutor';
       }
+      final tutor = isTutor ? await Services.tutors.myTutorProfile() : null;
 
       if (!mounted) return;
 
       setState(() {
         _profile = p;
         _isTutor = isTutor;
+        _tutorImageKey = tutor?.profileImageKey;
+        _tutorImageUrl = tutor?.profileImageUrl;
       });
     } on ServiceException catch (e) {
       if (!mounted) return;
@@ -6985,7 +7477,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _edit() async {
     final saved = await Navigator.push<bool>(
       context,
-      MaterialPageRoute<bool>(builder: (_) => EditProfileScreen(_profile!)),
+      MaterialPageRoute<bool>(
+        builder: (_) => EditProfileScreen(
+          _profile!,
+          isTutor: _isTutor,
+          tutorImageKey: _tutorImageKey,
+          tutorImageUrl: _tutorImageUrl,
+          onTutorImageChanged: (image) {
+            if (!mounted) return;
+            setState(() {
+              _tutorImageKey = image?.key;
+              _tutorImageUrl = image?.url;
+            });
+          },
+        ),
+      ),
     );
     if (saved == true) {
       await _load();
@@ -7057,7 +7563,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Center(
               child: Column(
                 children: [
-                  Avatar(p.fullName, size: 88),
+                  Avatar(
+                    p.fullName,
+                    size: 88,
+                    imageUrl: _isTutor
+                        ? _tutorImageUrl ?? tutorProfileImageUrl(_tutorImageKey)
+                        : null,
+                  ),
                   const SizedBox(height: 12),
                   Text(
                     p.fullName,
