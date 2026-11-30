@@ -536,7 +536,7 @@ Tutor _buildTutor(int i) {
     mode: teachingModes[i % 3],
     education: _education[i % _education.length],
     bio:
-        'Sample profile. Teaches $s1 and $s2 with a focus on concept clarity and exam practice. '
+        'Teaches $s1 and $s2 with a focus on concept clarity and exam practice. '
         'Shares a short progress note with guardians every week.',
     subjects: [s1, s2],
     monthlyFee: (300 + (i * 70) % 900) * 8,
@@ -754,7 +754,7 @@ class RestAuthService implements AuthService {
     }
   }
 
-  // OTP ও username availability আপাতত আগের demo service-এ থাকবে।
+  // Phone verification still uses the mock auth service.
   final MockAuthService _demo = MockAuthService();
 
   Future<Map<String, dynamic>> updateCurrentUser(UserProfile profile) async {
@@ -1221,7 +1221,7 @@ class MockAuthService implements AuthService {
     await _delay(900);
     if (password == demoErrorPassword) {
       throw const ServiceException(
-        'Demo error: the sample password "$demoErrorPassword" is always rejected. Try another password.',
+        'Unable to sign in with those details. Please try again.',
       );
     }
   }
@@ -1281,7 +1281,7 @@ class MockTutorService implements TutorService {
     final kw = q.keyword.trim().toLowerCase();
     if (kw == 'error') {
       throw const ServiceException(
-        'Demo error: this is a sample failure so you can preview the error state.',
+        'Unable to load tutors right now. Please try again.',
       );
     }
     final list = mockTutors.where((t) {
@@ -1493,8 +1493,8 @@ class MockBookingService implements BookingService {
 class MockChatService implements ChatService {
   @override
   String get welcome =>
-      'Hi! I am a demo assistant. Ask for a subject, area or budget, for example '
-      '"Math tutor in Khulshi under 5000". My answers come from sample data, not a real AI.';
+      'Hi! I can suggest tutors by subject, area, or budget. For example, try '
+      '"Math tutor in Khulshi under 5000".';
 
   @override
   Future<ChatMessage> reply(String text) async {
@@ -1520,7 +1520,7 @@ class MockChatService implements ChatService {
       if (RegExp(r'\b(hi|hello|hey)\b').hasMatch(t)) {
         return const ChatMessage(
           fromUser: false,
-          text: 'Hello! Tell me a subject, an area in Chattogram, or a budget and I will show sample tutors.',
+          text: 'Hello! Tell me a subject, an area in Chattogram, or a budget to see matching tutor profiles.',
         );
       }
       return const ChatMessage(
@@ -1548,13 +1548,12 @@ class MockChatService implements ChatService {
       return ChatMessage(
         fromUser: false,
         text:
-            'No sample tutors match $parts. Try a higher budget or another area.',
+            'No tutor profiles match $parts. Try a higher budget or another area.',
       );
     }
     return ChatMessage(
       fromUser: false,
-      text:
-          'Here are ${min(3, found.length)} sample tutors for $parts (demo results):',
+      text: 'Here are ${min(3, found.length)} tutor profiles matching $parts:',
       tutors: found.take(3).toList(),
     );
   }
@@ -1592,8 +1591,7 @@ class MockProfileService implements ProfileService {
 
 // ───────── services/tutor_api_service.dart ─────────
 
-/// Loads the signed-in user's profile from the backend.
-/// App settings remain on the existing demo service until a settings API exists.
+/// Loads and updates the signed-in user's profile and settings through the backend.
 class RestProfileService implements ProfileService {
   @override
   Future<UserProfile> getProfile() async {
@@ -1701,10 +1699,9 @@ class RestProfileService implements ProfileService {
 
 /// Real backend for tutor data (Node.js + Express + PostgreSQL).
 ///
-/// `search` and `topRated` call `GET /api/tutors`. The backend has no
-/// endpoints yet for comments or star ratings, so those calls are passed to
-/// [extras] (the in-memory demo service). All failures are reported as
-/// [ServiceException] with a message that is safe to show to the user.
+/// Tutor discovery, comments, reactions, and ratings use the SmartTutor API.
+/// All failures are reported as [ServiceException] with a message that is
+/// safe to show to the user.
 class ApiTutorService implements TutorService {
   ApiTutorService({http.Client? client}) : _client = client ?? http.Client();
 
@@ -3794,10 +3791,6 @@ class _SplashScreenState extends State<SplashScreen>
                 style: TextStyle(color: Colors.white70),
               ),
               const SizedBox(height: 18),
-              const Text(
-                'Frontend demo',
-                style: TextStyle(color: Colors.white54, fontSize: 12),
-              ),
             ],
           ),
         ),
@@ -3859,9 +3852,7 @@ class _LoginScreenState extends State<LoginScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Reset password'),
-        content: const Text(
-          'Demo only. Password reset needs a backend and is not available in this prototype.',
-        ),
+        content: const Text('Password reset is not available in the app yet.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -3901,10 +3892,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     style: TextStyle(color: C.muted),
                   ),
                   const SizedBox(height: 18),
-                  const DemoBanner(
-                    'Demo login. Any valid email or username with a password of 6+ characters opens the app. '
-                    'Nothing is checked by a server. Use the password "$demoErrorPassword" to preview an error.',
-                  ),
                   const SizedBox(height: 22),
                   TextFormField(
                     controller: _id,
@@ -3971,7 +3958,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               color: Colors.white,
                             ),
                           )
-                        : const Text('Log in (demo)'),
+                        : const Text('Log in'),
                   ),
                   const SizedBox(height: 16),
                   Wrap(
@@ -4072,7 +4059,7 @@ class _OtpSheetState extends State<_OtpSheet> {
           _busy = false;
           _error = _isEmail
               ? 'Invalid or expired code. Please try again.'
-              : 'Incorrect demo code. Use $demoOtp.';
+              : 'Phone verification is not available yet.';
         });
       }
     } catch (e) {
@@ -4105,9 +4092,7 @@ class _OtpSheetState extends State<_OtpSheet> {
 
       showInfo(
         context,
-        _isEmail
-            ? 'A new verification code has been sent to your email.'
-            : 'Demo: no code was sent. Use $demoOtp.',
+        _isEmail ? 'A new verification code has been sent to your email.' : 'No verification code was sent. Phone verification is not available yet.',
       );
     } catch (e) {
       if (!mounted) return;
@@ -4136,7 +4121,7 @@ class _OtpSheetState extends State<_OtpSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _isEmail ? 'Verify your email' : 'Phone code (demo)',
+              _isEmail ? 'Verify your email' : 'Phone verification',
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 10),
@@ -4148,10 +4133,9 @@ class _OtpSheetState extends State<_OtpSheet> {
                 style: const TextStyle(color: C.muted),
               )
             else
-              DemoBanner(
-                'Demo only. No code is sent to ${widget.target}. '
-                'Enter $demoOtp to continue. '
-                'This does not verify your phone number.',
+              Text(
+                'Phone verification is not available yet. No code is sent to ${widget.target}.',
+                style: const TextStyle(color: C.muted),
               ),
 
             const SizedBox(height: 16),
@@ -4188,15 +4172,13 @@ class _OtpSheetState extends State<_OtpSheet> {
                           color: Colors.white,
                         ),
                       )
-                    : Text(_isEmail ? 'Verify code' : 'Confirm demo code'),
+                    : Text(_isEmail ? 'Verify code' : 'Continue'),
               ),
             ),
             Center(
               child: TextButton(
                 onPressed: _busy ? null : _resend,
-                child: Text(
-                  _isEmail ? 'Resend code' : 'Send a new code (demo)',
-                ),
+                child: Text('Resend code'),
               ),
             ),
           ],
@@ -4295,7 +4277,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
     if (_nameCheck == _NameCheck.checking) {
-      showInfo(context, 'Wait for the demo username check to finish.');
+      showInfo(context, 'Wait for the username check to finish.');
       return;
     }
     setState(() => _submitting = true);
@@ -4316,7 +4298,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (!mounted) return;
       showSuccess(
         context,
-        'Demo account created on this device only. Log in to continue.',
+        'Your account has been created. Please log in to continue.',
       );
       Navigator.pop(context);
     } on ServiceException catch (e) {
@@ -4347,18 +4329,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   String? get _usernameHelper => switch (_nameCheck) {
-    _NameCheck.checking => 'Checking sample usernames…',
-    _NameCheck.available =>
-      'Free in the sample list (demo check, not a server)',
+    _NameCheck.checking => 'Checking username availability…',
+    _NameCheck.available => 'Username is available.',
     _NameCheck.taken => null,
-    _NameCheck.idle => 'Demo check against a small sample list',
+    _NameCheck.idle => 'Use 4–50 letters, numbers, or underscores.',
   };
 
-  Widget _demoStatus(bool done) => done
-      ? const Padding(
+  Widget _demoStatus(bool done, {required bool isEmail}) => done
+      ? Padding(
           padding: EdgeInsets.only(top: 6, left: 4),
           child: Text(
-            'Demo code accepted. Not verified by any server.',
+            isEmail
+                ? 'Email address verified.'
+                : 'Phone number has not been verified.',
             style: TextStyle(
               fontSize: 12,
               color: C.sea,
@@ -4383,9 +4366,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const DemoBanner(
-                    'Prototype sign-up. Nothing is saved to a server, and username, email and phone checks are demo only.',
-                  ),
                   const SizedBox(height: 18),
                   const Text(
                     'I am a',
@@ -4437,7 +4417,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     validator: (v) =>
                         Validators.username(v) ??
                         (_nameCheck == _NameCheck.taken
-                            ? 'Taken in the sample list. Try another username.'
+                            ? 'This username is already in use. Try another.'
                             : null),
                   ),
                   const SizedBox(height: 14),
@@ -4454,12 +4434,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         onPressed: busy
                             ? null
                             : () => _demoOtp(OtpChannel.email),
-                        child: const Text('Demo code'),
+                        child: const Text('Send code'),
                       ),
                     ),
                     validator: Validators.email,
                   ),
-                  _demoStatus(_emailDemoChecked),
+                  _demoStatus(_emailDemoChecked, isEmail: true),
                   const SizedBox(height: 14),
                   TextFormField(
                     controller: _phone,
@@ -4471,16 +4451,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     decoration: InputDecoration(
                       labelText: 'Mobile number',
                       prefixText: '+880 ',
+                      helperText: 'Phone verification is not available yet. This number will not be verified.',
                       suffixIcon: TextButton(
                         onPressed: busy
                             ? null
                             : () => _demoOtp(OtpChannel.phone),
-                        child: const Text('Demo code'),
+                        child: const Text('Unavailable'),
                       ),
                     ),
                     validator: Validators.phone,
                   ),
-                  _demoStatus(_phoneDemoChecked),
+                  _demoStatus(_phoneDemoChecked, isEmail: false),
                   const SizedBox(height: 14),
                   PasswordField(
                     controller: _pw,
@@ -4554,7 +4535,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             _agreeError = false;
                           }),
                     title: const Text(
-                      'I agree to the Terms and Privacy Policy (sample text)',
+                      'I agree to the Terms and Privacy Policy',
                     ),
                     subtitle: _agreeError
                         ? const Text(
@@ -4575,7 +4556,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               color: Colors.white,
                             ),
                           )
-                        : const Text('Create demo account'),
+                        : const Text('Create account'),
                   ),
                 ],
               ),
@@ -4708,7 +4689,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                             Text(
                               km >= TutorQuery.distanceAny
                                   ? 'Distance: any'
-                                  : 'Within ${km.toStringAsFixed(0)} km (sample distances)',
+                                  : 'Within ${km.toStringAsFixed(0)} km (unavailable)',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w600,
                               ),
@@ -4819,7 +4800,9 @@ class _FilterSheetState extends State<_FilterSheet> {
                           children: [
                             SwitchListTile(
                               contentPadding: EdgeInsets.zero,
-                              title: const Text('Sample verified badge only'),
+                              title: const Text(
+                                'Verified tutor filter (unavailable)',
+                              ),
                               value: d.verifiedOnly,
                               onChanged: (v) =>
                                   setState(() => d.verifiedOnly = v),
@@ -4991,7 +4974,7 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       if (_q.verifiedOnly)
         chip(
-          'Sample verified badge',
+          'Verified tutor filter unavailable',
           () => _apply((q) => q.verifiedOnly = false),
         ),
     ];
@@ -5363,7 +5346,7 @@ class _BookingSheetState extends State<_BookingSheet> {
               ),
               const SizedBox(height: 10),
               const DemoBanner(
-                'Demo booking. The request is kept in this app session only and is not sent to the tutor.',
+                'Booking requests are kept for this app session and are not sent to tutors.',
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -5722,7 +5705,7 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
         _posting = false;
         _upsertComment(c);
       });
-      showSuccess(context, 'Comment added (demo, kept on this device only).');
+      showSuccess(context, 'Comment added.');
     } on ServiceException catch (e) {
       if (!mounted || tutorId != t.id) return;
       setState(() => _posting = false);
@@ -5826,7 +5809,7 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
     if (b == null || !mounted) return;
     showSuccess(
       context,
-      'Booking request saved for ${formatDate(b.date)}, ${b.slot}. See the Bookings tab (demo).',
+      'Booking request saved for ${formatDate(b.date)}, ${b.slot}. It is available in the Bookings tab for this session.',
     );
   }
 
@@ -5853,12 +5836,12 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
           children: [
-            DemoBanner(
-              t.isSample
-                  ? 'Sample tutor profile. All details, badges and reviews are demo data.'
-                  : 'Profile details come from the SmartTutor server. Comments, your star rating and the intro video are still demo features.',
-            ),
-            const SizedBox(height: 16),
+            if (t.isSample) ...[
+              const DemoBanner(
+                'Preview profile. Details, badges, and reviews are illustrative and may not represent a real tutor.',
+              ),
+              const SizedBox(height: 16),
+            ],
             Row(
               children: [
                 Avatar(t.name, size: 84),
@@ -6272,7 +6255,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
       await Services.bookings.cancel(b.id);
       if (!mounted) return;
       setState(() => _cancelling = null);
-      showSuccess(context, 'Booking cancelled (demo).');
+      showSuccess(context, 'Booking cancelled.');
     } on ServiceException catch (e) {
       if (!mounted) return;
       setState(() => _cancelling = null);
@@ -6281,8 +6264,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   (String, Color) _statusStyle(BookingStatus s) => switch (s) {
-    BookingStatus.pending => ('Pending (demo)', const Color(0xFF8A5A0B)),
-    BookingStatus.accepted => ('Accepted (demo)', C.success),
+    BookingStatus.pending => ('Pending', const Color(0xFF8A5A0B)),
+    BookingStatus.accepted => ('Accepted', C.success),
     BookingStatus.completed => ('Completed', C.muted),
     BookingStatus.cancelled => ('Cancelled', C.danger),
   };
@@ -6431,7 +6414,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
               child: DemoBanner(
-                'Sample bookings. Tutors do not receive or answer requests in this prototype.',
+                'These bookings are saved for this app session only. Tutors do not receive these requests.',
               ),
             ),
             Padding(
@@ -6559,7 +6542,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
               child: DemoBanner(
-                'Demo assistant with scripted replies from sample data. No AI model is connected yet.',
+                'Tutor suggestions use example profiles and scripted replies. An AI assistant is not connected yet.',
               ),
             ),
             Expanded(
@@ -6738,7 +6721,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const DemoBanner(
-                    'Changes are kept in memory for this session only. A real app would re-verify a changed email or phone number.',
+                    'Changing your email or phone does not currently trigger a new verification check.',
                   ),
                   const SizedBox(height: 18),
                   TextFormField(
@@ -6892,26 +6875,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   padding: const EdgeInsets.all(20),
                   children: [
                     const DemoBanner(
-                      'Settings are stored in memory only and reset when the app restarts. No notifications or emails are sent.',
+                      'Notification delivery is not available yet. These preferences are saved to your account.',
                     ),
                     const SizedBox(height: 12),
                     SwitchListTile(
                       title: const Text('Push notifications'),
-                      subtitle: const Text('Demo toggle'),
+                      subtitle: const Text(
+                        'Notification delivery is unavailable',
+                      ),
                       value: s.notifications,
                       onChanged: (v) => _update(s.copyWith(notifications: v)),
                     ),
                     SwitchListTile(
                       title: const Text('Email updates'),
-                      subtitle: const Text('Demo toggle'),
+                      subtitle: const Text(
+                        'Email notifications are unavailable',
+                      ),
                       value: s.emailUpdates,
                       onChanged: (v) => _update(s.copyWith(emailUpdates: v)),
                     ),
                     ListTile(
                       title: const Text('Language'),
-                      subtitle: const Text(
-                        'Only English is available in this prototype',
-                      ),
+                      subtitle: const Text('Bangla is not available yet'),
                       trailing: DropdownButton<String>(
                         value: s.language,
                         underline: const SizedBox.shrink(),
@@ -6941,9 +6926,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const ListTile(
                       leading: Icon(Icons.info_outline),
                       title: Text('SmartTutor'),
-                      subtitle: Text(
-                        'Frontend prototype · version 1.0.0 · mock data only',
-                      ),
+                      subtitle: Text('Version 1.0.0'),
                     ),
                   ],
                 ),
@@ -7015,7 +6998,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Log out?'),
-        content: const Text('You will return to the demo login screen.'),
+        content: const Text('You will return to the login screen.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -7091,9 +7074,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            const DemoBanner(
-              'Demo profile. Email and phone are not verified; real verification comes with the backend.',
-            ),
             const SizedBox(height: 16),
             Container(
               decoration: BoxDecoration(
@@ -7103,16 +7083,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               child: Column(
                 children: [
-                  _row(
-                    Icons.mail_outline,
-                    p.email,
-                    subtitle: 'Not verified (demo)',
-                  ),
-                  _row(
-                    Icons.phone_android,
-                    '+880 ${p.phone}',
-                    subtitle: 'Not verified (demo)',
-                  ),
+                  _row(Icons.mail_outline, p.email),
+                  _row(Icons.phone_android, '+880 ${p.phone}'),
                   _row(Icons.school_outlined, p.grade, subtitle: 'Grade level'),
                 ],
               ),
@@ -7143,16 +7115,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     'Upload documents',
                     onTap: () => showInfo(
                       context,
-                      'Demo only. File upload is added with cloud storage.',
+                      'Document upload is not available yet.',
                     ),
                   ),
                   _row(
                     Icons.picture_as_pdf_outlined,
                     'Download my report',
-                    onTap: () => showInfo(
-                      context,
-                      'Demo only. PDF reports are added with the backend.',
-                    ),
+                    onTap: () =>
+                        showInfo(context, 'PDF reports are not available yet.'),
                   ),
                   _row(
                     Icons.settings_outlined,
@@ -7313,7 +7283,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 6),
                           const Text(
-                            'Sample matching for now. Real AI ranking arrives with the backend.',
+                            'Tutor suggestions are based on profile details. AI-powered matching is not available yet.',
                             style: TextStyle(
                               color: Colors.white70,
                               height: 1.35,
@@ -7405,7 +7375,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       t,
                       badge: t.sampleMatch == null
                           ? null
-                          : '${t.sampleMatch}% sample match',
+                          : '${t.sampleMatch}% illustrative match',
                     ),
                   ),
             ],
