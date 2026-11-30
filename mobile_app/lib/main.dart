@@ -14,6 +14,10 @@ import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'config/api_config.dart';
+import 'models/tutor_comment.dart';
+import 'services/tutor_realtime_service.dart';
+
+export 'models/tutor_comment.dart';
 
 // ───────── app/theme.dart ─────────
 class C {
@@ -197,25 +201,6 @@ bool _asBool(Object? v) {
 }
 
 // ───────── models/comment.dart ─────────
-enum Reaction { like, dislike }
-
-class TutorComment {
-  final String id, author, text;
-  final DateTime createdAt;
-  int likes, dislikes;
-  Reaction? mine;
-
-  TutorComment({
-    required this.id,
-    required this.author,
-    required this.text,
-    required this.createdAt,
-    this.likes = 0,
-    this.dislikes = 0,
-    this.mine,
-  });
-}
-
 class TutorRatingSummary {
   final double averageRating;
   final int totalRatings;
@@ -251,6 +236,21 @@ class TutorRatingSummary {
       myRating: rawMyRating == null ? null : _asInt(rawMyRating),
     );
   }
+}
+
+List<TutorComment> mergeTutorCommentsForTutor({
+  required int requestedTutorId,
+  required int displayedTutorId,
+  required List<TutorComment> current,
+  required List<TutorComment> fetched,
+}) {
+  if (requestedTutorId != displayedTutorId) return current;
+
+  final byId = <String, TutorComment>{
+    for (final comment in current) comment.id: comment,
+    for (final comment in fetched) comment.id: comment,
+  };
+  return byId.values.toList();
 }
 
 // ───────── models/booking.dart ─────────
@@ -2038,23 +2038,8 @@ class ApiTutorService implements TutorService {
 
   // Convert backend JSON into TutorComment.
   TutorComment _parseComment(Map<String, dynamic> json) {
-    final mineValue = json['mine']?.toString();
-
-    return TutorComment(
-      id: json['id'].toString(),
-      author: json['author']?.toString() ?? 'Unknown',
-      text: json['text']?.toString() ?? '',
-      createdAt:
-          DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
-          DateTime.now(),
-      likes: _asInt(json['likes']) ?? 0,
-      dislikes: _asInt(json['dislikes']) ?? 0,
-      mine: mineValue == 'like'
-          ? Reaction.like
-          : mineValue == 'dislike'
-          ? Reaction.dislike
-          : null,
-    );
+    return TutorComment.tryParse(json) ??
+        (throw const ServiceException('Invalid comment response from server.'));
   }
 
   Future<http.Response> _get(Uri uri) async {
@@ -5505,6 +5490,10 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
   int? _myRating;
   TutorRatingSummary? _ratingSummary;
   YoutubePlayerController? _introVideoController;
+  late final TutorRealtimeService _realtime = TutorRealtimeService(
+    tokenProvider: _readRealtimeToken,
+  );
+  StreamSubscription<TutorComment>? _realtimeSubscription;
 
   Tutor get t => widget.tutor;
   String? _youtubeVideoId(String? url) {
@@ -5553,12 +5542,59 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
     }
 
     _loadComments();
+    _realtimeSubscription = _realtime.comments.listen((comment) {
+      if (!mounted) return;
+      setState(() => _upsertComment(comment));
+    });
+    _joinTutorRoom(t.id);
     _loadMyRating();
     _loadRatingSummary();
   }
 
   @override
+  void didUpdateWidget(covariant TutorProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tutor.id != widget.tutor.id) {
+      _comments = null;
+      _commentsError = null;
+      _commentFieldError = null;
+      _posting = false;
+      _joinTutorRoom(widget.tutor.id);
+      _loadComments(widget.tutor.id);
+    }
+  }
+
+  Future<String?> _readRealtimeToken() async {
+    final auth = Services.auth;
+    if (auth is! RestAuthService) return null;
+    if (auth.token == null || auth.token!.isEmpty) await auth.restoreToken();
+    return auth.token;
+  }
+
+  Future<void> _joinTutorRoom(int tutorId) async {
+    if (!mounted || tutorId != t.id) return;
+    try {
+      await _realtime.joinTutor(tutorId);
+    } catch (error) {
+      debugPrint('Could not join tutor realtime room: $error');
+    }
+  }
+
+  void _upsertComment(TutorComment comment) {
+    final comments = List<TutorComment>.of(_comments ?? const []);
+    final index = comments.indexWhere((existing) => existing.id == comment.id);
+    if (index >= 0) {
+      comments[index] = comment;
+    } else {
+      comments.insert(0, comment);
+    }
+    _comments = comments;
+  }
+
+  @override
   void dispose() {
+    _realtimeSubscription?.cancel();
+    _realtime.dispose();
     _commentCtrl.dispose();
     super.dispose();
   }
@@ -5590,22 +5626,31 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
     }
   }
 
-  Future<void> _loadComments() async {
+  Future<void> _loadComments([int? tutorId]) async {
+    final requestedTutorId = tutorId ?? t.id;
     setState(() {
       _comments = null;
       _commentsError = null;
     });
     try {
-      final list = await Services.tutors.comments(t.id);
-      if (!mounted) return;
-      setState(() => _comments = list);
+      final list = await Services.tutors.comments(requestedTutorId);
+      if (!mounted || requestedTutorId != t.id) return;
+      setState(() {
+        _comments = mergeTutorCommentsForTutor(
+          requestedTutorId: requestedTutorId,
+          displayedTutorId: t.id,
+          current: _comments ?? const <TutorComment>[],
+          fetched: list,
+        );
+      });
     } on ServiceException catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestedTutorId != t.id) return;
       setState(() => _commentsError = e.message);
     }
   }
 
   Future<void> _postComment() async {
+    final tutorId = t.id;
     final text = _commentCtrl.text.trim();
     if (text.length < 3) {
       setState(() => _commentFieldError = 'Write at least 3 characters');
@@ -5616,16 +5661,16 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
       _commentFieldError = null;
     });
     try {
-      final c = await Services.tutors.addComment(t.id, text);
-      if (!mounted) return;
+      final c = await Services.tutors.addComment(tutorId, text);
+      if (!mounted || tutorId != t.id) return;
       _commentCtrl.clear();
       setState(() {
         _posting = false;
-        _comments = [c, ...?_comments];
+        _upsertComment(c);
       });
       showSuccess(context, 'Comment added (demo, kept on this device only).');
     } on ServiceException catch (e) {
-      if (!mounted) return;
+      if (!mounted || tutorId != t.id) return;
       setState(() => _posting = false);
       showError(context, e.message);
     }
@@ -5664,6 +5709,7 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
       });
 
       await _loadRatingSummary();
+      if (!mounted) return;
 
       showSuccess(
         context,
