@@ -23,12 +23,15 @@ class TutorRealtimeService {
   final TutorSocketFactory _socketFactory;
   final StreamController<TutorComment> _comments =
       StreamController<TutorComment>.broadcast();
+  final StreamController<TutorReactionUpdate> _reactionUpdates =
+      StreamController<TutorReactionUpdate>.broadcast();
   io.Socket? _socket;
   int? _tutorId;
   int _joinGeneration = 0;
   bool _disposed = false;
 
   Stream<TutorComment> get comments => _comments.stream;
+  Stream<TutorReactionUpdate> get reactionUpdates => _reactionUpdates.stream;
 
   static TutorComment? parseCommentEvent(Object? payload) {
     if (payload is! Map) return null;
@@ -88,6 +91,7 @@ class TutorRealtimeService {
       _joinRoom(socket, tutorId);
     });
     socket.on('comment:created', _handleComment);
+    socket.on('comment:reaction_updated', _handleReactionUpdate);
     socket.on('connect_error', (error) {
       debugPrint('$_logPrefix Connection failed for tutor $tutorId: $error');
     });
@@ -95,6 +99,30 @@ class TutorRealtimeService {
       debugPrint('$_logPrefix Disconnected for tutor $tutorId: $reason');
     });
     socket.connect();
+  }
+
+  void _handleReactionUpdate(Object? payload) {
+    if (_disposed) return;
+    final update = TutorReactionUpdate.tryParse(payload);
+    if (update == null) {
+      debugPrint(
+        '$_logPrefix Ignored malformed comment:reaction_updated payload.',
+      );
+      return;
+    }
+    if (update.tutorId != _tutorId) {
+      debugPrint(
+        '$_logPrefix Ignored comment:reaction_updated for tutor '
+        '${update.tutorId}; active tutor is $_tutorId.',
+      );
+      return;
+    }
+    debugPrint(
+      '$_logPrefix Received comment:reaction_updated for tutor '
+      '${update.tutorId} (comment ${update.commentId}, '
+      'likes ${update.likes}, dislikes ${update.dislikes}).',
+    );
+    if (!_reactionUpdates.isClosed) _reactionUpdates.add(update);
   }
 
   void _joinRoom(io.Socket socket, int tutorId) {
@@ -154,6 +182,7 @@ class TutorRealtimeService {
     _tutorId = null;
     if (socket == null) return;
     socket.off('comment:created');
+    socket.off('comment:reaction_updated');
     if (socket.connected && tutorId != null) {
       debugPrint('$_logPrefix Sending tutor:leave for tutor $tutorId.');
       final acknowledged = Completer<void>();
@@ -189,5 +218,6 @@ class TutorRealtimeService {
     _disposed = true;
     await leaveTutor();
     await _comments.close();
+    await _reactionUpdates.close();
   }
 }

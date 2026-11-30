@@ -253,6 +253,25 @@ List<TutorComment> mergeTutorCommentsForTutor({
   return byId.values.toList();
 }
 
+List<TutorComment>? applyTutorReactionUpdate({
+  required int displayedTutorId,
+  required List<TutorComment>? comments,
+  required TutorReactionUpdate update,
+}) {
+  if (comments == null || update.tutorId != displayedTutorId) return comments;
+  final index = comments.indexWhere(
+    (comment) => comment.id == update.commentId,
+  );
+  if (index < 0) return comments;
+
+  final nextComments = List<TutorComment>.of(comments);
+  nextComments[index] = comments[index].withReactionCounts(
+    likes: update.likes,
+    dislikes: update.dislikes,
+  );
+  return nextComments;
+}
+
 // ───────── models/booking.dart ─────────
 enum BookingStatus { pending, accepted, completed, cancelled }
 
@@ -5494,6 +5513,8 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
     tokenProvider: _readRealtimeToken,
   );
   StreamSubscription<TutorComment>? _realtimeSubscription;
+  StreamSubscription<TutorReactionUpdate>? _reactionUpdateSubscription;
+  final Map<String, TutorReactionUpdate> _pendingReactionUpdates = {};
 
   Tutor get t => widget.tutor;
   String? _youtubeVideoId(String? url) {
@@ -5546,6 +5567,9 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
       if (!mounted) return;
       setState(() => _upsertComment(comment));
     });
+    _reactionUpdateSubscription = _realtime.reactionUpdates.listen(
+      _handleReactionUpdate,
+    );
     _joinTutorRoom(t.id);
     _loadMyRating();
     _loadRatingSummary();
@@ -5559,6 +5583,7 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
       _commentsError = null;
       _commentFieldError = null;
       _posting = false;
+      _pendingReactionUpdates.clear();
       _joinTutorRoom(widget.tutor.id);
       _loadComments(widget.tutor.id);
     }
@@ -5591,9 +5616,26 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
     _comments = comments;
   }
 
+  void _handleReactionUpdate(TutorReactionUpdate update) {
+    if (!mounted || update.tutorId != t.id) return;
+    if (_comments == null) {
+      _pendingReactionUpdates[update.commentId] = update;
+      return;
+    }
+
+    final updatedComments = applyTutorReactionUpdate(
+      displayedTutorId: t.id,
+      comments: _comments,
+      update: update,
+    );
+    if (identical(updatedComments, _comments)) return;
+    setState(() => _comments = updatedComments);
+  }
+
   @override
   void dispose() {
     _realtimeSubscription?.cancel();
+    _reactionUpdateSubscription?.cancel();
     _realtime.dispose();
     _commentCtrl.dispose();
     super.dispose();
@@ -5628,6 +5670,7 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
 
   Future<void> _loadComments([int? tutorId]) async {
     final requestedTutorId = tutorId ?? t.id;
+    _pendingReactionUpdates.clear();
     setState(() {
       _comments = null;
       _commentsError = null;
@@ -5636,12 +5679,23 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
       final list = await Services.tutors.comments(requestedTutorId);
       if (!mounted || requestedTutorId != t.id) return;
       setState(() {
-        _comments = mergeTutorCommentsForTutor(
+        var comments = mergeTutorCommentsForTutor(
           requestedTutorId: requestedTutorId,
           displayedTutorId: t.id,
           current: _comments ?? const <TutorComment>[],
           fetched: list,
         );
+        for (final update in _pendingReactionUpdates.values) {
+          comments =
+              applyTutorReactionUpdate(
+                displayedTutorId: t.id,
+                comments: comments,
+                update: update,
+              ) ??
+              comments;
+        }
+        _pendingReactionUpdates.clear();
+        _comments = comments;
       });
     } on ServiceException catch (e) {
       if (!mounted || requestedTutorId != t.id) return;

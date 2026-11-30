@@ -65,6 +65,33 @@ void main() {
       });
       expect((await receivedComment).id, 'comment-7');
 
+      final reactionUpdates = <TutorReactionUpdate>[];
+      final reactionSubscription = service.reactionUpdates.listen(
+        reactionUpdates.add,
+      );
+      socket.trigger('comment:reaction_updated', {
+        'commentId': 'comment-8',
+        'tutorId': 8,
+        'likes': 1,
+        'dislikes': 0,
+      });
+      socket.trigger('comment:reaction_updated', {
+        'commentId': 'comment-7',
+        'tutorId': 7,
+        'likes': 4,
+        'dislikes': 2,
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(reactionUpdates, [
+        const TutorReactionUpdate(
+          commentId: 'comment-7',
+          tutorId: 7,
+          likes: 4,
+          dislikes: 2,
+        ),
+      ]);
+      await reactionSubscription.cancel();
+
       await service.dispose();
       expect(socket.acknowledgedEvents, ['tutor:join', 'tutor:leave']);
       expect(socket.disposed, isTrue);
