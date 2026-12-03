@@ -1769,72 +1769,133 @@ class RestBookingService implements BookingService {
   }
 }
 
-class MockChatService implements ChatService {
+class RestChatService implements ChatService {
+  RestChatService({http.Client? client}) : _client = client ?? http.Client();
+
+  static const int maxMessageLength = 1200;
+  static const Duration _requestTimeout = Duration(seconds: 150);
+
+  final http.Client _client;
+
   @override
   String get welcome =>
-      'Hi! I can suggest tutors by subject, area, or budget. For example, try '
-      '"Math tutor in Khulshi under 5000".';
+      'Hi! I can explain SmartTutor and help find tutors by class, subject, '
+      'location, and monthly budget. You can ask in English or Bangla.';
 
   @override
   Future<ChatMessage> reply(String text) async {
-    await _delay(900);
-    final t = text.toLowerCase();
+    final message = text.trim();
+    if (message.isEmpty) {
+      throw const ServiceException('Enter a message for the assistant.');
+    }
+    if (message.runes.length > maxMessageLength) {
+      throw const ServiceException(
+        'Your message is too long. Please keep it to 1,200 characters or fewer.',
+      );
+    }
 
-    String? subject;
-    for (final s in subjects) {
-      if (t.contains(s.toLowerCase()) ||
-          (s == 'Mathematics' && t.contains('math'))) {
-        subject = s;
+    try {
+      final auth = Services.auth;
+      if (auth is! RestAuthService) {
+        throw const ServiceException('Please log in to use the assistant.');
       }
-    }
-    String? area;
-    for (final a in areas) {
-      if (t.contains(a.toLowerCase())) area = a;
-    }
-    final money = RegExp(r'(\d{3,5})').firstMatch(t);
-    final budget = money == null ? null : int.parse(money.group(1)!);
-    final online = t.contains('online');
-
-    if (subject == null && area == null && budget == null && !online) {
-      if (RegExp(r'\b(hi|hello|hey)\b').hasMatch(t)) {
-        return const ChatMessage(
-          fromUser: false,
-          text: 'Hello! Tell me a subject, an area in Chattogram, or a budget to see matching tutor profiles.',
+      if (auth.token == null || auth.token!.isEmpty) {
+        await auth.restoreToken();
+      }
+      final token = auth.token;
+      if (token == null || token.isEmpty) {
+        throw const ServiceException(
+          'Your session has expired. Please log in again.',
         );
       }
-      return const ChatMessage(
-        fromUser: false,
-        text: 'I did not catch a subject, area or budget. Try "Physics in Agrabad", "online English" or "under 5000".',
+
+      final response = await _client
+          .post(
+            ApiConfig.uri('/api/assistant/chat'),
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({'message': message}),
+          )
+          .timeout(_requestTimeout);
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is! Map<String, dynamic>) {
+        throw const ServiceException(
+          'The assistant returned an unexpected response.',
+        );
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final code = decoded['code'];
+        if (code == 'ASSISTANT_UNAVAILABLE') {
+          throw const ServiceException(
+            'SmartTutor Assistant is temporarily unavailable. Please try again later.',
+          );
+        }
+        if (code == 'TUTOR_SEARCH_UNAVAILABLE') {
+          throw const ServiceException(
+            'Tutor listings are temporarily unavailable. Please try again later.',
+          );
+        }
+        if (response.statusCode == 401) {
+          throw const ServiceException(
+            'Your session has expired. Please log in again.',
+          );
+        }
+        throw ServiceException(
+          decoded['message'] is String
+              ? decoded['message'] as String
+              : 'The assistant could not complete your request.',
+        );
+      }
+
+      final answer = decoded['answer'];
+      final tutorData = decoded['tutors'];
+      if (decoded['success'] != true ||
+          answer is! String ||
+          tutorData is! List) {
+        throw const ServiceException(
+          'The assistant returned an incomplete response.',
+        );
+      }
+
+      final tutors = <Tutor>[];
+      for (final item in tutorData) {
+        if (item is! Map) {
+          throw const ServiceException(
+            'The assistant returned invalid tutor data.',
+          );
+        }
+        try {
+          tutors.add(Tutor.fromJson(Map<String, dynamic>.from(item)));
+        } on FormatException {
+          throw const ServiceException(
+            'The assistant returned invalid tutor data.',
+          );
+        }
+      }
+      return ChatMessage(fromUser: false, text: answer, tutors: tutors);
+    } on ServiceException {
+      rethrow;
+    } on TimeoutException {
+      throw const ServiceException(
+        'The assistant took too long to respond. Please try again.',
+      );
+    } on http.ClientException {
+      throw const ServiceException(
+        'Could not reach SmartTutor Assistant. Check your connection and try again.',
+      );
+    } on FormatException {
+      throw const ServiceException(
+        'The assistant returned an unreadable response.',
+      );
+    } catch (_) {
+      throw const ServiceException(
+        'SmartTutor Assistant could not complete your request.',
       );
     }
-
-    final found = mockTutors.where((x) {
-      if (subject != null && !x.subjects.contains(subject)) return false;
-      if (area != null && x.area != area) return false;
-      if (budget != null && x.monthlyFee > budget) return false;
-      if (online && x.mode == 'Home') return false;
-      return true;
-    }).toList()..sort((a, b) => b.rating.compareTo(a.rating));
-
-    final parts = [
-      ?subject,
-      if (area != null) 'in $area',
-      if (online) 'online',
-      if (budget != null) 'under ৳$budget',
-    ].join(' ');
-
-    if (found.isEmpty) {
-      return ChatMessage(
-        fromUser: false,
-        text:
-            'No tutor profiles match $parts. Try a higher budget or another area.',
-      );
-    }
-    return ChatMessage(
-      fromUser: false,
-      text: 'Here are ${min(3, found.length)} tutor profiles matching $parts:',
-      tutors: found.take(3).toList(),
-    );
   }
 }
 
@@ -2580,7 +2641,7 @@ class Services {
   static AuthService auth = RestAuthService();
   static TutorService tutors = ApiTutorService();
   static BookingService bookings = RestBookingService();
-  static ChatService chat = MockChatService();
+  static ChatService chat = RestChatService();
   static ProfileService profile = RestProfileService();
 }
 
@@ -7002,7 +7063,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 
   static const _suggestions = [
     'Math tutor in Khulshi',
-    'Under ৳500 per hour',
+    'Under ৳5,000 per month',
     'Online HSC Physics',
     'English in Agrabad',
   ];
@@ -7044,8 +7105,10 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
       });
     } on ServiceException catch (e) {
       if (!mounted) return;
-      setState(() => _typing = false);
-      showError(context, e.message);
+      setState(() {
+        _msgs.add(ChatMessage(fromUser: false, text: e.message));
+        _typing = false;
+      });
     }
     _scrollToEnd();
   }
@@ -7089,7 +7152,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
               child: DemoBanner(
-                'Tutor suggestions use example profiles and scripted replies. An AI assistant is not connected yet.',
+                'AI replies use the local assistant. Tutor cards come from SmartTutor listings.',
               ),
             ),
             Expanded(

@@ -31,6 +31,7 @@ const { createBookingHandlers } = require('./bookings');
 const { createTutorProfileHandler } = require('./tutor-profiles');
 const { createNotificationHandlers } = require('./notifications');
 const { createTutorSearchHandler } = require('./tutor-search');
+const { createTutorAssistantHandler } = require('./tutor-assistant');
 
 app.use(express.json());
 app.post('/graphql', createTutorGraphqlHandler(pool));
@@ -103,6 +104,7 @@ app.get('/api/health', async (req, res) => {
 
 
 app.get('/api/tutors', createTutorSearchHandler(pool));
+app.post('/api/assistant/chat', requireAuth, createTutorAssistantHandler(pool));
 
 
 /* =========================
