@@ -408,13 +408,14 @@ class ChatMessage {
 }
 
 // ───────── models/tutor_query.dart ─────────
-enum SortOption { bestMatch, rating, feeLow, feeHigh, distance }
+enum SortOption { bestMatch, rating, feeLow, feeHigh, newest, distance }
 
 const sortLabels = {
   SortOption.bestMatch: 'Default',
   SortOption.rating: 'Highest Rating',
   SortOption.feeLow: 'Lowest Fee',
   SortOption.feeHigh: 'Highest Fee',
+  SortOption.newest: 'Newest Tutors',
   SortOption.distance: 'Nearest first',
 };
 
@@ -429,6 +430,7 @@ class TutorQuery {
   double minRating;
   double? maxDistanceKm;
   bool verifiedOnly;
+  bool availableOnly;
   SortOption sort;
   int page;
   final int pageSize;
@@ -444,6 +446,7 @@ class TutorQuery {
     this.minRating = 0,
     this.maxDistanceKm,
     this.verifiedOnly = false,
+    this.availableOnly = true,
     this.sort = SortOption.bestMatch,
     this.page = 1,
     this.pageSize = 6,
@@ -460,6 +463,7 @@ class TutorQuery {
     minRating: minRating,
     maxDistanceKm: maxDistanceKm,
     verifiedOnly: verifiedOnly,
+    availableOnly: availableOnly,
     sort: sort,
     page: page,
     pageSize: pageSize,
@@ -469,7 +473,7 @@ class TutorQuery {
 
   /// Identifies the request this query sends to the API (used to skip duplicates).
   String get requestKey =>
-      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$mode|$feeMin|$feeMax|$minRating|$sort|$page|$pageSize';
+      '${classLevel ?? ''}|${subject ?? ''}|${area ?? ''}|$mode|$feeMin|$feeMax|$minRating|$availableOnly|$sort|$page|$pageSize';
 
   /// Filters set in the filter sheet (subject, keyword and sort are separate controls).
   int get activeFilterCount =>
@@ -478,6 +482,7 @@ class TutorQuery {
       (mode != null ? 1 : 0) +
       (hasFee ? 1 : 0) +
       (minRating > 0 ? 1 : 0) +
+      (!availableOnly ? 1 : 0) +
       (maxDistanceKm != null ? 1 : 0) +
       (verifiedOnly ? 1 : 0);
 }
@@ -1469,6 +1474,7 @@ class MockTutorService implements TutorService {
         };
         if (!matchesMode) return false;
       }
+      if (q.availableOnly && !t.isAvailable) return false;
       if (t.monthlyFee < q.feeMin || t.monthlyFee > q.feeMax) return false;
       if (t.rating < q.minRating) return false;
       if (q.maxDistanceKm != null && (t.distanceKm ?? 0) > q.maxDistanceKm!) {
@@ -1487,6 +1493,8 @@ class MockTutorService implements TutorService {
         list.sort((a, b) => a.monthlyFee.compareTo(b.monthlyFee));
       case SortOption.feeHigh:
         list.sort((a, b) => b.monthlyFee.compareTo(a.monthlyFee));
+      case SortOption.newest:
+        list.sort((a, b) => b.id.compareTo(a.id));
       case SortOption.distance:
         list.sort((a, b) => (a.distanceKm ?? 0).compareTo(b.distanceKm ?? 0));
     }
@@ -1960,9 +1968,11 @@ class ApiTutorService implements TutorService {
     minFee: q.feeMin,
     maxFee: q.feeMax,
     minRating: q.minRating > 0 ? q.minRating : null,
+    availableOnly: q.availableOnly,
     sort: switch (q.sort) {
       SortOption.feeLow => 'fee_asc',
       SortOption.feeHigh => 'fee_desc',
+      SortOption.newest => 'newest',
       SortOption.bestMatch ||
       SortOption.rating ||
       SortOption.distance => 'rating_desc',
@@ -2324,6 +2334,7 @@ class ApiTutorService implements TutorService {
     int minFee = TutorQuery.feeFloor,
     int maxFee = TutorQuery.feeCeil,
     double? minRating,
+    bool availableOnly = true,
     String sort = 'rating_desc',
     required int page,
     required int limit,
@@ -2349,6 +2360,7 @@ class ApiTutorService implements TutorService {
       'min_fee': '$minFee',
       'max_fee': '$maxFee',
       'min_rating': ?rating,
+      'available_only': '$availableOnly',
       'sort': sort,
       'page': '$page',
       'limit': '$limit',
@@ -5049,7 +5061,8 @@ class _FilterSheetState extends State<_FilterSheet> {
       ..minRating = 0
       ..sort = SortOption.bestMatch
       ..maxDistanceKm = null
-      ..verifiedOnly = false;
+      ..verifiedOnly = false
+      ..availableOnly = true;
   });
 
   @override
@@ -5210,6 +5223,13 @@ class _FilterSheetState extends State<_FilterSheet> {
                           : '${d.minRating.toStringAsFixed(0)} stars',
                       onChanged: (v) => setState(() => d.minRating = v),
                     ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Available tutors only'),
+                      value: d.availableOnly,
+                      onChanged: (value) =>
+                          setState(() => d.availableOnly = value),
+                    ),
                     const SizedBox(height: 16),
                     DropdownButtonFormField<SortOption>(
                       initialValue: d.sort,
@@ -5221,6 +5241,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                           SortOption.rating,
                           SortOption.feeLow,
                           SortOption.feeHigh,
+                          SortOption.newest,
                           SortOption.bestMatch,
                         ])
                           DropdownMenuItem(
@@ -5409,6 +5430,16 @@ class _SearchScreenState extends State<SearchScreen> {
         chip(
           '${_q.minRating.toStringAsFixed(0)}+ rating',
           () => _apply((q) => q.minRating = 0),
+        ),
+      if (!_q.availableOnly)
+        chip(
+          'Including unavailable tutors',
+          () => _apply((q) => q.availableOnly = true),
+        ),
+      if (_q.sort != SortOption.bestMatch)
+        chip(
+          sortLabels[_q.sort]!,
+          () => _apply((q) => q.sort = SortOption.bestMatch),
         ),
       if (_q.maxDistanceKm != null)
         chip(
