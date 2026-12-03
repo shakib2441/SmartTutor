@@ -15,7 +15,10 @@ import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'config/api_config.dart';
+import 'models/in_app_notification.dart';
 import 'models/tutor_comment.dart';
+import 'screens/notifications_screen.dart';
+import 'services/notification_service.dart';
 import 'services/tutor_realtime_service.dart';
 
 export 'models/tutor_comment.dart';
@@ -8098,7 +8101,15 @@ const _subjectIcons = {
 
 class HomeScreen extends StatefulWidget {
   final void Function({String? subject}) onOpenSearch;
-  const HomeScreen({super.key, required this.onOpenSearch});
+  final int unreadNotificationCount;
+  final VoidCallback onOpenNotifications;
+
+  const HomeScreen({
+    super.key,
+    required this.onOpenSearch,
+    required this.unreadNotificationCount,
+    required this.onOpenNotifications,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -8144,9 +8155,19 @@ class _HomeScreenState extends State<HomeScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(20),
             children: [
-              Text(
-                'Hello, $_firstName',
-                style: const TextStyle(color: C.muted),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Hello, $_firstName',
+                      style: const TextStyle(color: C.muted),
+                    ),
+                  ),
+                  NotificationBellButton(
+                    count: widget.unreadNotificationCount,
+                    onPressed: widget.onOpenNotifications,
+                  ),
+                ],
               ),
               const Text(
                 'Who do you want to learn from?',
@@ -8315,6 +8336,13 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 // ───────── screens/main_shell.dart ─────────
+Future<String?> _notificationToken() async {
+  final auth = Services.auth;
+  if (auth is! RestAuthService) return null;
+  if (auth.token == null || auth.token!.isEmpty) await auth.restoreToken();
+  return auth.token;
+}
+
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
 
@@ -8328,6 +8356,78 @@ class _MainShellState extends State<MainShell> {
   String? _presetSubject;
   bool _searchVisited =
       false; // build SearchScreen (and call the API) on first visit
+  late final NotificationService _notificationService = NotificationService(
+    tokenProvider: _notificationToken,
+  );
+  StreamSubscription<InAppNotification>? _notificationSubscription;
+  int _unreadNotificationCount = 0;
+  int _unreadCountRequestVersion = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _notificationSubscription = _notificationService.realtimeNotifications
+        .listen(_handleRealtimeNotification);
+    _loadUnreadNotificationCount();
+    _connectNotificationRealtime();
+  }
+
+  @override
+  void dispose() {
+    _notificationSubscription?.cancel();
+    _notificationService.dispose();
+    super.dispose();
+  }
+
+  Future<void> _connectNotificationRealtime() async {
+    try {
+      await _notificationService.connectRealtime();
+    } catch (error) {
+      debugPrint('Notification realtime unavailable: $error');
+    }
+  }
+
+  Future<void> _loadUnreadNotificationCount() async {
+    final requestVersion = ++_unreadCountRequestVersion;
+    try {
+      final count = await _notificationService.unreadCount();
+      if (mounted && requestVersion == _unreadCountRequestVersion) {
+        setState(() => _unreadNotificationCount = count);
+      }
+    } on NotificationServiceException catch (error) {
+      debugPrint('Unread notification count unavailable: ${error.message}');
+    }
+  }
+
+  void _handleRealtimeNotification(InAppNotification notification) {
+    if (!mounted || notification.isRead) return;
+    _loadUnreadNotificationCount();
+  }
+
+  void _openNotifications() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NotificationsScreen(
+          service: _notificationService,
+          unreadCount: _unreadNotificationCount,
+          onUnreadCountChanged: _loadUnreadNotificationCount,
+          onOpenNotification: _openNotificationTarget,
+        ),
+      ),
+    );
+  }
+
+  void _openNotificationTarget(InAppNotification notification) {
+    Navigator.of(context).pop();
+    if (notification.relatedEntityType == 'booking') {
+      setState(() => _tab = 2);
+    } else if (notification.relatedEntityType == 'tutor_comment') {
+      setState(() {
+        _tab = 1;
+        _searchVisited = true;
+      });
+    }
+  }
 
   void _openSearch({String? subject}) {
     setState(() {
@@ -8344,7 +8444,11 @@ class _MainShellState extends State<MainShell> {
       body: IndexedStack(
         index: _tab,
         children: [
-          HomeScreen(onOpenSearch: _openSearch),
+          HomeScreen(
+            onOpenSearch: _openSearch,
+            unreadNotificationCount: _unreadNotificationCount,
+            onOpenNotifications: _openNotifications,
+          ),
           _searchVisited
               ? SearchScreen(
                   key: ValueKey(_searchVersion),

@@ -9,16 +9,42 @@ const futureDate = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10
 function setup({
     tutorOwner = 20,
     currentTutorOwner = tutorOwner,
+    tutorOwnerRole = 'tutor',
+    currentTutorOwnerRole = tutorOwnerRole,
+    failNotification = false,
     booking = { id: 1, student_user_id: 10, status: 'pending', user_id: 20 },
 } = {}) {
     const calls = [];
     const notifications = [];
+    const eventCommitStates = [];
     const insertedRecords = [];
+    let transactionOpen = false;
     const pool = {
         async query(sql, values = []) {
             calls.push({ sql, values });
-            if (sql.includes('SELECT id, user_id, subject, is_available FROM tutors')) return { rows: [{ id: 7, user_id: tutorOwner, subject: 'Mathematics', is_available: true }] };
-            if (sql.includes('SELECT user_id FROM tutors WHERE id = $1')) return { rows: [{ user_id: currentTutorOwner }] };
+            if (sql === 'BEGIN') { transactionOpen = true; return { rows: [] }; }
+            if (sql === 'COMMIT' || sql === 'ROLLBACK') { transactionOpen = false; return { rows: [] }; }
+            if (sql.includes('SELECT t.user_id, u.role AS owner_role')) {
+                return { rows: [{ user_id: currentTutorOwner, owner_role: currentTutorOwner == null ? null : currentTutorOwnerRole }] };
+            }
+            if (sql.includes('FROM tutors t') && sql.includes('LEFT JOIN users')) {
+                return { rows: [{ id: 7, user_id: tutorOwner, subject: 'Mathematics', is_available: true, owner_role: tutorOwner == null ? null : tutorOwnerRole }] };
+            }
+            if (sql.includes('INSERT INTO notifications')) {
+                if (failNotification) throw new Error('mock notification insert failure');
+                return { rows: [{
+                    id: '90',
+                    recipient_user_id: String(values[0]),
+                    type: values[1],
+                    title: values[2],
+                    message: values[3],
+                    related_entity_type: values[4],
+                    related_entity_id: String(values[5]),
+                    related_tutor_id: values[6],
+                    is_read: false,
+                }] };
+            }
+            if (sql.includes('SELECT u.id') && sql.includes('FROM tutors t')) return { rows: [{ id: 20 }] };
             if (sql.includes('INSERT INTO bookings')) {
                 // Model PostgreSQL's 42P08 for the original uncast $2 in BIGINT
                 // and INTEGER contexts so this regression test fails on that query.
@@ -34,7 +60,7 @@ function setup({
             if (sql.includes('UPDATE bookings b SET')) {
                 if (booking && booking.status === 'pending' && booking.user_id === values[3]) {
                     booking.status = values[0];
-                    return { rows: [{ id: 1, student_user_id: booking.student_user_id }] };
+                    return { rows: [{ id: 1, student_user_id: booking.student_user_id, subject: 'Mathematics', tutor_id: 7 }] };
                 }
                 return { rows: [] };
             }
@@ -47,11 +73,15 @@ function setup({
             }
             if (sql.includes('SELECT b.status, t.user_id')) return { rows: booking ? [{ status: booking.status, user_id: booking.user_id }] : [] };
             if (sql.includes('SELECT student_user_id, status')) return { rows: booking ? [{ student_user_id: booking.student_user_id, status: booking.status }] : [] };
-            if (sql.includes('SELECT b.id, b.student_user_id')) return { rows: [{ id: 1, student_user_id: 10, tutor_id: 7, status: booking?.status ?? 'pending' }] };
+            if (sql.includes('SELECT b.id, b.student_user_id')) return { rows: [{ id: 1, student_user_id: 10, tutor_id: 7, subject: 'Mathematics', requested_date: futureDate, requested_time: '5:00 PM', status: booking?.status ?? 'pending' }] };
             if (sql.includes('FROM bookings b JOIN users')) return { rows: [] };
             return { rows: [] };
         },
     };
+    pool.connect = async () => ({
+        query: pool.query,
+        release() {},
+    });
     const handlers = createBookingHandlers(pool);
     function response() {
         return {
@@ -63,10 +93,10 @@ function setup({
     function req({ role = 'student', userId = 10, body = {}, id = '1' } = {}) {
         return {
             auth: { role, sub: String(userId) }, body, params: { id },
-            app: { get: () => ({ to(room) { notifications.push(room); return { emit() {} }; } }) },
+            app: { get: () => ({ to(room) { return { emit(event, payload) { eventCommitStates.push(!transactionOpen); notifications.push({ room, event, payload }); } }; } }) },
         };
     }
-    return { handlers, calls, notifications, insertedRecords, response, req };
+    return { handlers, calls, notifications, eventCommitStates, insertedRecords, response, req };
 }
 
 test('student can create a booking; student identity comes from JWT', async () => {
@@ -79,7 +109,94 @@ test('student can create a booking; student identity comes from JWT', async () =
     assert.match(insert.sql, /SELECT \$1, \$2::bigint/);
     assert.match(insert.sql, /WHERE id = \$2::integer AND user_id = \$7/);
     assert.equal(ctx.insertedRecords.length, 1);
-    assert.deepEqual(ctx.notifications, ['user:20']);
+    assert.deepEqual(ctx.notifications.map(({ room, event }) => ({ room, event })), [
+        { room: 'user:20', event: 'booking:new' },
+        { room: 'user:20', event: 'notification:new' },
+    ]);
+});
+
+test('booking creation, response, and cancellation persist notifications before emitting', async () => {
+    const ctx = setup();
+    let res = ctx.response();
+    await ctx.handlers.create(ctx.req({
+        body: {
+            tutor_id: 7,
+            subject: 'Mathematics',
+            requested_date: futureDate,
+            requested_time: '5:00 PM',
+        },
+    }), res);
+    assert.equal(res.statusCode, 201);
+    assert.deepEqual(ctx.calls.find((call) => call.sql.includes('INSERT INTO notifications')).values, [
+        20,
+        'booking_request',
+        'New booking request',
+        `Mathematics booking request for ${futureDate} at 5:00 PM.`,
+        'booking',
+        1,
+        7,
+    ]);
+
+    res = ctx.response();
+    await ctx.handlers.respond(ctx.req({
+        role: 'tutor',
+        userId: 20,
+        body: { status: 'accepted' },
+    }), res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(ctx.notifications.filter((event) => event.event === 'notification:new').length, 2);
+    assert.deepEqual(ctx.notifications[3], {
+        room: 'user:10',
+        event: 'notification:new',
+        payload: { notification: {
+            id: '90',
+            recipient_user_id: '10',
+            type: 'booking_accepted',
+            title: 'Booking accepted',
+            message: 'Your Mathematics booking request was accepted.',
+            related_entity_type: 'booking',
+            related_entity_id: '1',
+            related_tutor_id: 7,
+            is_read: false,
+        } },
+    });
+    assert.ok(ctx.eventCommitStates.every(Boolean));
+
+    const rejection = setup();
+    res = rejection.response();
+    await rejection.handlers.respond(rejection.req({
+        role: 'tutor',
+        userId: 20,
+        body: { status: 'rejected' },
+    }), res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(rejection.calls.find((call) => call.sql.includes('INSERT INTO notifications')).values[1], 'booking_rejected');
+    assert.ok(rejection.notifications.some((event) => event.room === 'user:10' && event.event === 'notification:new'));
+
+    const cancellation = setup();
+    res = cancellation.response();
+    await cancellation.handlers.cancel(cancellation.req(), res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(cancellation.calls.find((call) => call.sql.includes('INSERT INTO notifications')).values[1], 'booking_cancelled');
+    assert.ok(cancellation.notifications.some((event) => event.room === 'user:20' && event.event === 'notification:new'));
+});
+
+test('notification persistence failure rolls back booking creation without realtime emission', async () => {
+    const ctx = setup({ failNotification: true });
+    const res = ctx.response();
+    await ctx.handlers.create(ctx.req({
+        body: {
+            tutor_id: 7,
+            subject: 'Mathematics',
+            requested_date: futureDate,
+            requested_time: '5:00 PM',
+        },
+    }), res);
+    assert.equal(res.statusCode, 500);
+    assert.equal(ctx.insertedRecords.length, 1);
+    assert.ok(ctx.calls.some((call) => call.sql === 'ROLLBACK'));
+    assert.equal(ctx.calls.some((call) => call.sql === 'COMMIT'), false);
+    assert.deepEqual(ctx.notifications, []);
 });
 
 test('unowned tutor profile is rejected before insert or notification', async () => {
@@ -93,6 +210,25 @@ test('unowned tutor profile is rejected before insert or notification', async ()
     assert.equal(ctx.insertedRecords.length, 0);
     assert.deepEqual(ctx.notifications, []);
     assert.equal(ctx.notifications.includes('user:0'), false);
+    assert.equal(ctx.calls.some((call) => call.sql.includes('INSERT INTO notifications')), false);
+});
+
+test('a profile linked to a non-tutor account cannot receive booking notifications', async () => {
+    const ctx = setup({ tutorOwnerRole: 'student' });
+    const res = ctx.response();
+    await ctx.handlers.create(ctx.req({
+        body: {
+            tutor_id: 7,
+            subject: 'Mathematics',
+            requested_date: futureDate,
+            requested_time: '5:00 PM',
+        },
+    }), res);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.code, 'TUTOR_PROFILE_UNOWNED');
+    assert.equal(ctx.calls.some((call) => call.sql.includes('INSERT INTO bookings')), false);
+    assert.equal(ctx.calls.some((call) => call.sql.includes('INSERT INTO notifications')), false);
+    assert.deepEqual(ctx.notifications, []);
 });
 
 test('null and invalid tutor owners all return 409 without records or notifications', async (t) => {

@@ -29,6 +29,7 @@ const { createTutorProfileImageStorage } = require('./tutor-profile-image-storag
 const { createTutorProfileImageHandlers } = require('./tutor-profile-images');
 const { createBookingHandlers } = require('./bookings');
 const { createTutorProfileHandler } = require('./tutor-profiles');
+const { createNotificationHandlers } = require('./notifications');
 
 app.use(express.json());
 app.post('/graphql', createTutorGraphqlHandler(pool));
@@ -38,6 +39,12 @@ app.post('/api/bookings', requireAuth, bookingHandlers.create);
 app.get('/api/bookings/my', requireAuth, bookingHandlers.list);
 app.patch('/api/bookings/:id/respond', requireAuth, bookingHandlers.respond);
 app.patch('/api/bookings/:id/cancel', requireAuth, bookingHandlers.cancel);
+
+const notificationHandlers = createNotificationHandlers(pool);
+app.get('/api/notifications', requireAuth, notificationHandlers.list);
+app.get('/api/notifications/unread-count', requireAuth, notificationHandlers.unreadCount);
+app.patch('/api/notifications/:id/read', requireAuth, notificationHandlers.markRead);
+app.patch('/api/notifications/read-all', requireAuth, notificationHandlers.markAllRead);
 
 const tutorProfileImageStorage = createTutorProfileImageStorage();
 const tutorProfileImageHandlers = createTutorProfileImageHandlers(
