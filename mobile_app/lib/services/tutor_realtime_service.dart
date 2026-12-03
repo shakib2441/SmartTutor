@@ -221,3 +221,53 @@ class TutorRealtimeService {
     await _reactionUpdates.close();
   }
 }
+
+/// Authenticated user-scoped booking notifications. The server adds the socket
+/// to its own private user room from the JWT; no client-supplied room ID exists.
+class BookingRealtimeService {
+  BookingRealtimeService({required this.tokenProvider, TutorSocketFactory? socketFactory})
+    : _socketFactory = socketFactory ?? io.io;
+
+  final Future<String?> Function() tokenProvider;
+  final TutorSocketFactory _socketFactory;
+  final StreamController<void> _updates = StreamController<void>.broadcast();
+  io.Socket? _socket;
+  bool _disposed = false;
+
+  Stream<void> get updates => _updates.stream;
+
+  Future<void> connect() async {
+    if (_disposed || _socket != null) return;
+    final token = await tokenProvider();
+    if (_disposed || token == null || token.isEmpty) return;
+    final base = Uri.parse(ApiConfig.baseUrl);
+    final url = base.replace(path: '', query: null, fragment: null, userInfo: '').toString();
+    final socket = _socketFactory(url, {
+      'transports': ['websocket', 'polling'],
+      'auth': {'token': token},
+      'reconnection': true,
+      'autoConnect': false,
+    });
+    _socket = socket;
+    socket.on('booking:new', _handleUpdate);
+    socket.on('booking:responded', _handleUpdate);
+    socket.on('connect_error', (error) => debugPrint('Booking notifications unavailable: $error'));
+    socket.connect();
+  }
+
+  void _handleUpdate(Object? payload) {
+    if (_disposed || payload is! Map || int.tryParse(payload['bookingId']?.toString() ?? '') == null) return;
+    if (!_updates.isClosed) _updates.add(null);
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _socket?.off('booking:new');
+    _socket?.off('booking:responded');
+    _socket?.disconnect();
+    _socket?.dispose();
+    _socket = null;
+    await _updates.close();
+  }
+}

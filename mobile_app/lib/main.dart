@@ -321,11 +321,13 @@ List<TutorComment>? applyTutorReactionUpdate({
 }
 
 // ───────── models/booking.dart ─────────
-enum BookingStatus { pending, accepted, completed, cancelled }
+enum BookingStatus { pending, accepted, rejected, completed, cancelled }
 
 class Booking {
   final String id, subject, slot;
   final String? note;
+  final String? tutorResponse, studentName;
+  final int? tutorId;
   final Tutor tutor;
   final DateTime date;
   BookingStatus status;
@@ -337,6 +339,9 @@ class Booking {
     required this.date,
     required this.slot,
     this.note,
+    this.tutorResponse,
+    this.studentName,
+    this.tutorId,
     this.status = BookingStatus.pending,
   });
 
@@ -346,6 +351,44 @@ class Booking {
     return (status == BookingStatus.pending ||
             status == BookingStatus.accepted) &&
         !date.isBefore(d0);
+  }
+
+  factory Booking.fromJson(Map<String, dynamic> json) {
+    final status = switch (json['status']) {
+      'accepted' => BookingStatus.accepted,
+      'rejected' => BookingStatus.rejected,
+      'cancelled' => BookingStatus.cancelled,
+      'completed' => BookingStatus.completed,
+      _ => BookingStatus.pending,
+    };
+    final dateValue = json['requested_date']?.toString();
+    final date = DateTime.tryParse(dateValue ?? '');
+    final id = _asInt(json['id']);
+    final tutorId = _asInt(json['tutor_id']);
+    final fee = _asDouble(json['monthly_fee']);
+    if (date == null || id == null || tutorId == null) {
+      throw const FormatException('Invalid booking response.');
+    }
+    return Booking(
+      id: '$id',
+      tutorId: tutorId,
+      tutor: Tutor(
+        id: tutorId,
+        name: json['tutor_name']?.toString() ?? 'Tutor',
+        area: json['location']?.toString() ?? '',
+        subjects: [json['subject']?.toString() ?? 'Not specified'],
+        monthlyFee: (fee ?? 0).round(),
+        rating: 0,
+        profileImageKey: json['profile_image_key']?.toString(),
+      ),
+      subject: json['subject']?.toString() ?? 'Not specified',
+      date: date,
+      slot: json['requested_time']?.toString() ?? '',
+      note: json['message']?.toString(),
+      status: status,
+      tutorResponse: json['tutor_response']?.toString(),
+      studentName: json['student_name']?.toString(),
+    );
   }
 }
 
@@ -452,6 +495,8 @@ class PagedResult<T> {
 // ───────── models/user_profile.dart ─────────
 class UserProfile {
   final String fullName, username, email, phone, area, grade;
+  final String role;
+  final String? teachingMode;
   const UserProfile({
     required this.fullName,
     required this.username,
@@ -459,7 +504,31 @@ class UserProfile {
     required this.phone,
     required this.area,
     required this.grade,
+    this.role = 'student',
+    this.teachingMode,
   });
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    String readValue(String key, {String fallback = ''}) {
+      final value = json[key]?.toString().trim();
+      return value == null || value.isEmpty ? fallback : value;
+    }
+
+    return UserProfile(
+      fullName: readValue('full_name', fallback: 'User'),
+      username: readValue('username'),
+      email: readValue('email'),
+      phone: readValue('phone'),
+      area: readValue('area', fallback: 'Not specified'),
+      grade: readValue('grade', fallback: 'Not specified'),
+      role: readValue('role'),
+      teachingMode: _profileTeachingMode(json['teaching_mode']),
+    );
+  }
+
+  String get normalizedRole => role.trim().toLowerCase();
+  bool get isTutor => normalizedRole == 'tutor';
+  bool get isStudent => normalizedRole == 'student';
 
   UserProfile copyWith({
     String? fullName,
@@ -468,6 +537,8 @@ class UserProfile {
     String? phone,
     String? area,
     String? grade,
+    String? role,
+    String? teachingMode,
   }) => UserProfile(
     fullName: fullName ?? this.fullName,
     username: username ?? this.username,
@@ -475,6 +546,8 @@ class UserProfile {
     phone: phone ?? this.phone,
     area: area ?? this.area,
     grade: grade ?? this.grade,
+    role: role ?? this.role,
+    teachingMode: teachingMode ?? this.teachingMode,
   );
 }
 
@@ -627,6 +700,7 @@ UserProfile seedProfile() => const UserProfile(
   phone: '1712345678',
   area: 'Khulshi',
   grade: 'HSC',
+  role: 'student',
 );
 
 // ───────── services/service_interfaces.dart ─────────
@@ -707,6 +781,7 @@ abstract class BookingService {
     String? note,
   });
   Future<void> cancel(String bookingId);
+  Future<void> respond(String bookingId, BookingStatus status, {String? message});
 }
 
 abstract class ChatService {
@@ -720,6 +795,14 @@ abstract class ProfileService {
   Future<AppSettings> getSettings();
   Future<void> saveSettings(AppSettings settings);
 }
+
+String? _profileTeachingMode(Object? value) =>
+    switch (value?.toString().trim().toLowerCase()) {
+      'home' || 'offline' => 'Home',
+      'online' => 'Online',
+      'both' => 'Both',
+      _ => null,
+    };
 
 // ───────── services/mock_services.dart ─────────
 // In-memory demo implementations. No network, no real accounts.
@@ -838,7 +921,9 @@ class RestAuthService implements AuthService {
               'email': profile.email.trim(),
               'phone': profile.phone.trim(),
               'area': profile.area.trim(),
-              'grade': profile.grade.trim(),
+              if (profile.isStudent) 'grade': profile.grade.trim(),
+              if (profile.isTutor && profile.teachingMode != null)
+                'teaching_mode': profile.teachingMode!.toLowerCase(),
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -1558,6 +1643,119 @@ class MockBookingService implements BookingService {
         BookingStatus.cancelled;
     _revision.value++;
   }
+
+  @override
+  Future<void> respond(String bookingId, BookingStatus status, {String? message}) async {
+    await _delay(300);
+    final booking = _items.firstWhere((item) => item.id == bookingId);
+    booking.status = status;
+    _revision.value++;
+  }
+}
+
+class RestBookingService implements BookingService {
+  RestBookingService({http.Client? client}) : _client = client ?? http.Client();
+  final http.Client _client;
+  final ValueNotifier<int> _revision = ValueNotifier<int>(0);
+
+  @override
+  ValueListenable<int> get revision => _revision;
+
+  Future<Map<String, String>> _headers({bool json = false}) async {
+    final auth = Services.auth;
+    if (auth is! RestAuthService) throw const ServiceException('Please log in to continue.');
+    if (auth.token == null || auth.token!.isEmpty) await auth.restoreToken();
+    final token = auth.token;
+    if (token == null || token.isEmpty) throw const ServiceException('Your session has expired. Please log in again.');
+    return {
+      'Accept': 'application/json',
+      if (json) 'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
+
+  Future<Map<String, dynamic>> _request(String method, String path, {Map<String, dynamic>? body}) async {
+    try {
+      final uri = ApiConfig.uri(path);
+      final headers = await _headers(json: body != null);
+      final response = switch (method) {
+        'POST' => await _client.post(uri, headers: headers, body: jsonEncode(body)).timeout(ApiConfig.requestTimeout),
+        'PATCH' => await _client.patch(uri, headers: headers, body: jsonEncode(body)).timeout(ApiConfig.requestTimeout),
+        _ => await _client.get(uri, headers: headers).timeout(ApiConfig.requestTimeout),
+      };
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is! Map<String, dynamic>) throw const ServiceException('The server sent an unexpected booking response.');
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (decoded['code'] == 'TUTOR_PROFILE_UNOWNED') {
+          throw const ServiceException(
+            'Booking is temporarily unavailable for this tutor. Please choose another tutor.',
+          );
+        }
+        final message = decoded['message'];
+        throw ServiceException(message is String ? message : 'Booking request failed (HTTP ${response.statusCode}).');
+      }
+      return decoded;
+    } on TimeoutException {
+      throw const ServiceException('The server took too long to respond. Please try again.');
+    } on http.ClientException {
+      throw ServiceException('Could not reach the server at ${ApiConfig.baseUrl}.');
+    } on FormatException {
+      throw const ServiceException('The server sent an unreadable booking response.');
+    } on ServiceException {
+      rethrow;
+    } catch (_) {
+      throw const ServiceException('A network error occurred. Please try again.');
+    }
+  }
+
+  Booking _parseBooking(Map<String, dynamic> json) {
+    try {
+      return Booking.fromJson(json);
+    } on FormatException {
+      throw const ServiceException('Invalid booking data received from server.');
+    }
+  }
+
+  @override
+  Future<List<Booking>> list() async {
+    final result = await _request('GET', '/api/bookings/my');
+    final items = result['bookings'];
+    if (result['success'] != true || items is! List) throw const ServiceException('Invalid bookings response from server.');
+    return items.map((item) => _parseBooking(Map<String, dynamic>.from(item as Map))).toList();
+  }
+
+  @override
+  Future<Booking> create({required Tutor tutor, required String subject, required DateTime date, required String slot, String? note}) async {
+    final result = await _request('POST', '/api/bookings', body: {
+      'tutor_id': tutor.id,
+      'subject': subject,
+      'requested_date': '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+      'requested_time': slot,
+      'message': note,
+    });
+    final booking = result['booking'];
+    if (result['success'] != true || booking is! Map) throw const ServiceException('Invalid booking response from server.');
+    _revision.value++;
+    return _parseBooking(Map<String, dynamic>.from(booking));
+  }
+
+  @override
+  Future<void> cancel(String bookingId) async {
+    await _request('PATCH', '/api/bookings/$bookingId/cancel', body: const {});
+    _revision.value++;
+  }
+
+  @override
+  Future<void> respond(String bookingId, BookingStatus status, {String? message}) async {
+    if (status != BookingStatus.accepted && status != BookingStatus.rejected) {
+      throw const ServiceException('Choose accept or reject for this request.');
+    }
+    await _request('PATCH', '/api/bookings/$bookingId/respond', body: {
+      'status': status.name,
+      'tutor_response': message,
+    });
+    _revision.value++;
+  }
 }
 
 class MockChatService implements ChatService {
@@ -1675,24 +1873,7 @@ class RestProfileService implements ProfileService {
 
     final data = await auth.getCurrentUser();
 
-    String readValue(String key, {String fallback = ''}) {
-      final value = data[key]?.toString().trim();
-
-      if (value == null || value.isEmpty) {
-        return fallback;
-      }
-
-      return value;
-    }
-
-    return UserProfile(
-      fullName: readValue('full_name', fallback: 'User'),
-      username: readValue('username'),
-      email: readValue('email'),
-      phone: readValue('phone'),
-      area: readValue('area', fallback: 'Not specified'),
-      grade: readValue('grade', fallback: 'Not specified'),
-    );
+    return UserProfile.fromJson(data);
   }
 
   @override
@@ -1707,23 +1888,10 @@ class RestProfileService implements ProfileService {
 
     final data = await auth.updateCurrentUser(profile);
 
-    String readValue(String key, {String fallback = ''}) {
-      final value = data[key]?.toString().trim();
-
-      if (value == null || value.isEmpty) {
-        return fallback;
-      }
-
-      return value;
-    }
-
-    return UserProfile(
-      fullName: readValue('full_name', fallback: 'User'),
-      username: readValue('username'),
-      email: readValue('email'),
-      phone: readValue('phone'),
-      area: readValue('area', fallback: 'Not specified'),
-      grade: readValue('grade', fallback: 'Not specified'),
+    final updated = UserProfile.fromJson(data);
+    return updated.copyWith(
+      role: updated.role.isEmpty ? profile.role : updated.role,
+      teachingMode: updated.teachingMode ?? profile.teachingMode,
     );
   }
 
@@ -2396,7 +2564,7 @@ class Services {
 
   static AuthService auth = RestAuthService();
   static TutorService tutors = ApiTutorService();
-  static BookingService bookings = MockBookingService();
+  static BookingService bookings = RestBookingService();
   static ChatService chat = MockChatService();
   static ProfileService profile = RestProfileService();
 }
@@ -5480,7 +5648,7 @@ class _SearchScreenState extends State<SearchScreen> {
 }
 
 // ───────── screens/booking_sheet.dart ─────────
-/// Returns the created (demo) booking, or null if dismissed.
+/// Returns the created booking request, or null if dismissed.
 Future<Booking?> showBookingSheet(
   BuildContext context,
   Tutor tutor, {
@@ -5617,8 +5785,9 @@ class _BookingSheetState extends State<_BookingSheet> {
                 ),
               ),
               const SizedBox(height: 10),
-              const DemoBanner(
-                'Booking requests are kept for this app session and are not sent to tutors.',
+              const Text(
+                'Choose a preferred time. The tutor will review your request.',
+                style: TextStyle(color: C.muted),
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -5702,7 +5871,7 @@ class _BookingSheetState extends State<_BookingSheet> {
                         ),
                       )
                     : Text(
-                        'Save booking request · ${formatTaka(widget.tutor.monthlyFee)}/month',
+                        'Send booking request · ${formatTaka(widget.tutor.monthlyFee)}/month',
                       ),
               ),
             ],
@@ -6081,7 +6250,7 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
     if (b == null || !mounted) return;
     showSuccess(
       context,
-      'Booking request saved for ${formatDate(b.date)}, ${b.slot}. It is available in the Bookings tab for this session.',
+      'Booking request sent for ${formatDate(b.date)}, ${b.slot}.',
     );
   }
 
@@ -6094,9 +6263,11 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
           child: FilledButton(
-            onPressed: t.isAvailable ? () => _book() : null,
+            onPressed: t.isAvailable && !t.isSample ? () => _book() : null,
             child: Text(
-              t.isAvailable
+              t.isSample
+                  ? 'Booking unavailable for preview profile'
+                  : t.isAvailable
                   ? 'Book a session · ${formatTaka(t.monthlyFee)}/month'
                   : 'Currently not available',
             ),
@@ -6470,33 +6641,77 @@ class BookingsScreen extends StatefulWidget {
 }
 
 class _BookingsScreenState extends State<BookingsScreen> {
+  late final BookingRealtimeService _realtime = BookingRealtimeService(
+    tokenProvider: _bookingToken,
+  );
+  StreamSubscription<void>? _realtimeSubscription;
   List<Booking>? _items;
   String? _error;
   bool _upcoming = true;
+  bool _isTutor = false;
   String? _cancelling;
+  String? _responding;
 
   @override
   void initState() {
     super.initState();
     Services.bookings.revision.addListener(_load);
+    _realtimeSubscription = _realtime.updates.listen((_) => _load());
+    _connectRealtime();
     _load();
   }
 
   @override
   void dispose() {
     Services.bookings.revision.removeListener(_load);
+    _realtimeSubscription?.cancel();
+    _realtime.dispose();
     super.dispose();
+  }
+
+  Future<String?> _bookingToken() async {
+    final auth = Services.auth;
+    if (auth is! RestAuthService) return null;
+    if (auth.token == null || auth.token!.isEmpty) await auth.restoreToken();
+    return auth.token;
+  }
+
+  Future<void> _connectRealtime() async {
+    try {
+      await _realtime.connect();
+    } catch (error) {
+      debugPrint('Booking notifications unavailable: $error');
+    }
   }
 
   Future<void> _load() async {
     if (mounted) setState(() => _error = null);
     try {
+      final profile = await Services.profile.getProfile();
       final list = await Services.bookings.list();
       if (!mounted) return;
-      setState(() => _items = list);
+      setState(() {
+        _isTutor = profile.isTutor;
+        _items = list;
+      });
     } on ServiceException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _respond(Booking booking, BookingStatus status) async {
+    setState(() => _responding = booking.id);
+    try {
+      await Services.bookings.respond(booking.id, status);
+      if (!mounted) return;
+      setState(() => _responding = null);
+      await _load();
+      if (mounted) showSuccess(context, status == BookingStatus.accepted ? 'Booking accepted.' : 'Booking rejected.');
+    } on ServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _responding = null);
+      showError(context, e.message);
     }
   }
 
@@ -6538,6 +6753,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   (String, Color) _statusStyle(BookingStatus s) => switch (s) {
     BookingStatus.pending => ('Pending', const Color(0xFF8A5A0B)),
     BookingStatus.accepted => ('Accepted', C.success),
+    BookingStatus.rejected => ('Rejected', C.danger),
     BookingStatus.completed => ('Completed', C.muted),
     BookingStatus.cancelled => ('Cancelled', C.danger),
   };
@@ -6564,9 +6780,10 @@ class _BookingsScreenState extends State<BookingsScreen> {
         itemBuilder: (_, i) {
           final b = shown[i];
           final (label, color) = _statusStyle(b.status);
+          final heading = _isTutor ? (b.studentName ?? 'Student') : b.tutor.name;
           return InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: () => Navigator.push(
+            onTap: _isTutor ? null : () => Navigator.push(
               context,
               MaterialPageRoute<void>(
                 builder: (_) => TutorProfileScreen(b.tutor),
@@ -6584,7 +6801,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                   Row(
                     children: [
                       Avatar(
-                        b.tutor.name,
+                        heading,
                         size: 48,
                         imageUrl: b.tutor.profileImageUrl,
                       ),
@@ -6594,7 +6811,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              b.tutor.name,
+                              heading,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -6606,9 +6823,9 @@ class _BookingsScreenState extends State<BookingsScreen> {
                                 fontSize: 13,
                               ),
                             ),
-                            if (b.note != null)
+                  if (b.note != null && b.note!.isNotEmpty)
                               Text(
-                                'Note: ${b.note}',
+                                '${_isTutor ? 'Student' : 'Your'} message: ${b.note}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -6640,7 +6857,29 @@ class _BookingsScreenState extends State<BookingsScreen> {
                       ),
                     ],
                   ),
-                  if (b.isUpcoming)
+                  if (b.tutorResponse != null && b.tutorResponse!.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text('Tutor response: ${b.tutorResponse}', style: const TextStyle(color: C.muted)),
+                      ),
+                    ),
+                  if (_isTutor && b.status == BookingStatus.pending)
+                    _responding == b.id
+                        ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                          )
+                        : Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              TextButton(onPressed: () => _respond(b, BookingStatus.rejected), child: const Text('Reject', style: TextStyle(color: C.danger))),
+                              const SizedBox(width: 8),
+                              FilledButton.tonal(onPressed: () => _respond(b, BookingStatus.accepted), child: const Text('Accept')),
+                            ],
+                          ),
+                  if (!_isTutor && b.status == BookingStatus.pending)
                     Align(
                       alignment: Alignment.centerRight,
                       child: _cancelling == b.id
@@ -6689,9 +6928,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
             ),
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
-              child: DemoBanner(
-                'These bookings are saved for this app session only. Tutors do not receive these requests.',
-              ),
+              child: Text('Booking requests and tutor responses are saved to your account.', style: TextStyle(color: C.muted)),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
@@ -6931,7 +7168,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 // ───────── screens/edit_profile_screen.dart ─────────
 class EditProfileScreen extends StatefulWidget {
   final UserProfile profile;
-  final bool isTutor;
+  final Tutor? tutorProfile;
   final String? tutorImageKey;
   final String? tutorImageUrl;
   final ValueChanged<TutorProfileImage?>? onTutorImageChanged;
@@ -6939,7 +7176,7 @@ class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen(
     this.profile, {
     super.key,
-    this.isTutor = false,
+    this.tutorProfile,
     this.tutorImageKey,
     this.tutorImageUrl,
     this.onTutorImageChanged,
@@ -6957,6 +7194,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late final _phone = TextEditingController(text: widget.profile.phone);
   late String? _area = widget.profile.area;
   late String? _grade = widget.profile.grade;
+  late String? _teachingMode = widget.profile.teachingMode;
   late String? _tutorImageKey = widget.tutorImageKey;
   late String? _tutorImageUrl = widget.tutorImageUrl;
   final _imagePicker = ImagePicker();
@@ -7085,6 +7323,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           phone: _phone.text.trim(),
           area: _area,
           grade: _grade,
+          teachingMode: _teachingMode,
         ),
       );
       if (!mounted) return;
@@ -7099,7 +7338,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Edit profile')),
+      appBar: AppBar(
+        title: Text(
+          widget.profile.isTutor
+              ? 'Edit tutor profile'
+              : widget.profile.isStudent
+              ? 'Edit student profile'
+              : 'Edit profile',
+        ),
+      ),
       body: SafeArea(
         child: ResponsiveCenter(
           child: SingleChildScrollView(
@@ -7110,7 +7357,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (widget.isTutor) ...[
+                  if (widget.profile.isTutor) ...[
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(16),
@@ -7166,7 +7413,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                       ),
                                       label: Text(
                                         _selectedImageBytes == null
-                                            ? 'Choose photo'
+                                            ? _tutorImageKey == null
+                                                  ? 'Choose photo'
+                                                  : 'Replace photo'
                                             : 'Choose another',
                                       ),
                                     ),
@@ -7206,6 +7455,51 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       ),
                     ),
                     const SizedBox(height: 18),
+                    if (widget.tutorProfile != null) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: C.line),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Teaching profile',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: C.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Subject: ${widget.tutorProfile!.subjects.join(', ')}',
+                            ),
+                            if (widget.tutorProfile!.classLevel != null)
+                              Text(
+                                'Class level: ${widget.tutorProfile!.classLevel}',
+                              ),
+                            if (widget.tutorProfile!.education != null)
+                              Text(
+                                'Education: ${widget.tutorProfile!.education}',
+                              ),
+                            if (widget.tutorProfile!.experienceYears != null)
+                              Text(
+                                'Experience: ${widget.tutorProfile!.experienceYears} years',
+                              ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Subject, class, and experience details are read-only here.',
+                              style: TextStyle(color: C.muted, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                    ],
                   ],
                   const DemoBanner(
                     'Changing your email or phone does not currently trigger a new verification check.',
@@ -7268,19 +7562,47 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         : (v) => setState(() => _area = v),
                     validator: Validators.required('your area'),
                   ),
-                  const SizedBox(height: 14),
-                  DropdownButtonFormField<String>(
-                    initialValue: _grade,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Grade level'),
-                    items: grades
-                        .map((g) => DropdownMenuItem(value: g, child: Text(g)))
-                        .toList(),
-                    onChanged: _saving
-                        ? null
-                        : (v) => setState(() => _grade = v),
-                    validator: Validators.required('your grade level'),
-                  ),
+                  if (widget.profile.isStudent) ...[
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      initialValue: _grade,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Grade level',
+                      ),
+                      items: grades
+                          .map(
+                            (g) => DropdownMenuItem(value: g, child: Text(g)),
+                          )
+                          .toList(),
+                      onChanged: _saving
+                          ? null
+                          : (v) => setState(() => _grade = v),
+                      validator: Validators.required('your grade level'),
+                    ),
+                  ],
+                  if (widget.profile.isTutor) ...[
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      initialValue: _teachingMode,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Teaching mode',
+                      ),
+                      items: teachingModes
+                          .map(
+                            (mode) => DropdownMenuItem(
+                              value: mode,
+                              child: Text(mode),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(() => _teachingMode = value),
+                      validator: Validators.required('your teaching mode'),
+                    ),
+                  ],
                   const SizedBox(height: 24),
                   FilledButton(
                     onPressed: _saving ? null : _save,
@@ -7433,11 +7755,12 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   UserProfile? _profile;
+  Tutor? _tutorProfile;
   String? _tutorImageKey;
   String? _tutorImageUrl;
   String? _error;
   bool _loggingOut = false;
-  bool _isTutor = false;
+  int _loadRevision = 0;
 
   @override
   void initState() {
@@ -7446,41 +7769,49 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _error = null);
+    final revision = ++_loadRevision;
+    setState(() {
+      _error = null;
+      // Clear the prior account while auth/profile data is being reloaded.
+      _profile = null;
+      _tutorProfile = null;
+      _tutorImageKey = null;
+      _tutorImageUrl = null;
+    });
 
     try {
       final p = await Services.profile.getProfile();
+      final tutor = p.isTutor ? await Services.tutors.myTutorProfile() : null;
 
-      bool isTutor = false;
-
-      if (Services.auth is RestAuthService) {
-        final auth = Services.auth as RestAuthService;
-        final user = await auth.getCurrentUser();
-        isTutor = user['role']?.toString() == 'tutor';
-      }
-      final tutor = isTutor ? await Services.tutors.myTutorProfile() : null;
-
-      if (!mounted) return;
+      if (!mounted || revision != _loadRevision) return;
 
       setState(() {
         _profile = p;
-        _isTutor = isTutor;
+        _tutorProfile = tutor;
         _tutorImageKey = tutor?.profileImageKey;
         _tutorImageUrl = tutor?.profileImageUrl;
       });
     } on ServiceException catch (e) {
-      if (!mounted) return;
+      if (!mounted || revision != _loadRevision) return;
       setState(() => _error = e.message);
     }
   }
 
+  @override
+  void dispose() {
+    _loadRevision++;
+    super.dispose();
+  }
+
   Future<void> _edit() async {
+    final profile = _profile;
+    if (profile == null) return;
     final saved = await Navigator.push<bool>(
       context,
       MaterialPageRoute<bool>(
         builder: (_) => EditProfileScreen(
-          _profile!,
-          isTutor: _isTutor,
+          profile,
+          tutorProfile: _tutorProfile,
           tutorImageKey: _tutorImageKey,
           tutorImageUrl: _tutorImageUrl,
           onTutorImageChanged: (image) {
@@ -7546,6 +7877,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     onTap: onTap,
   );
 
+  Widget _profileCard(List<Widget> children) => Material(
+    color: Colors.white,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: const BorderSide(color: C.line),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Column(children: children),
+  );
+
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
@@ -7555,73 +7896,148 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     final p = _profile;
     if (p == null) return const SafeArea(child: LoadingView());
+    final isTutor = p.isTutor;
+    final isStudent = p.isStudent;
+    final tutor = _tutorProfile;
     return SafeArea(
       child: ResponsiveCenter(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Center(
-              child: Column(
-                children: [
-                  Avatar(
-                    p.fullName,
-                    size: 88,
-                    imageUrl: _isTutor
-                        ? _tutorImageUrl ?? tutorProfileImageUrl(_tutorImageKey)
-                        : null,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    p.fullName,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(20),
+            children: [
+              Text(
+                isTutor
+                    ? 'Tutor profile'
+                    : isStudent
+                    ? 'Student profile'
+                    : 'Profile',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: C.ink,
+                ),
+              ),
+              if (isTutor || isStudent) ...[
+                const SizedBox(height: 4),
+                Text(
+                  isTutor
+                      ? 'Your teaching details and tutor profile photo'
+                      : 'Your learning details and student account',
+                  style: const TextStyle(color: C.muted),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Center(
+                child: Column(
+                  children: [
+                    Avatar(
+                      p.fullName,
+                      size: 88,
+                      imageUrl: isTutor
+                          ? _tutorImageUrl ??
+                                tutorProfileImageUrl(_tutorImageKey)
+                          : null,
                     ),
-                  ),
-                  Text(
-                    '@${p.username} · ${p.area}',
-                    style: const TextStyle(color: C.muted),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            const SizedBox(height: 16),
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: C.line),
-              ),
-              child: Column(
-                children: [
-                  _row(Icons.mail_outline, p.email),
-                  _row(Icons.phone_android, '+880 ${p.phone}'),
-                  _row(Icons.school_outlined, p.grade, subtitle: 'Grade level'),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: C.line),
-              ),
-              child: Column(
-                children: [
-                  _row(Icons.edit_outlined, 'Edit profile', onTap: _edit),
-                  if (_isTutor)
-                    _row(
-                      Icons.location_on_outlined,
-                      'Set my tutor location',
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => const TutorLocationPickerScreen(),
-                        ),
+                    const SizedBox(height: 12),
+                    Text(
+                      p.fullName,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
+                    Text(
+                      '@${p.username} · ${p.area}',
+                      style: const TextStyle(color: C.muted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (isTutor) ...[
+                const SectionTitle('Teaching profile'),
+                const SizedBox(height: 8),
+                _profileCard([
+                  _row(
+                    Icons.menu_book_outlined,
+                    'Subject',
+                    subtitle:
+                        tutor?.subjects.join(', ') ??
+                        'Tutor profile details are not available.',
+                  ),
+                  if (tutor?.classLevel != null)
+                    _row(
+                      Icons.school_outlined,
+                      'Class level',
+                      subtitle: tutor!.classLevel,
+                    ),
+                  _row(
+                    Icons.cast_for_education_outlined,
+                    'Teaching mode',
+                    subtitle: p.teachingMode ?? 'Not specified',
+                  ),
+                  if (tutor != null)
+                    _row(
+                      Icons.payments_outlined,
+                      'Monthly fee',
+                      subtitle: formatTaka(tutor.monthlyFee),
+                    ),
+                  if (tutor?.education != null)
+                    _row(
+                      Icons.workspace_premium_outlined,
+                      'Education',
+                      subtitle: tutor!.education,
+                    ),
+                  if (tutor?.experienceYears != null)
+                    _row(
+                      Icons.work_outline,
+                      'Experience',
+                      subtitle: '${tutor!.experienceYears} years',
+                    ),
+                ]),
+                const SizedBox(height: 16),
+              ],
+              if (isStudent) ...[
+                const SectionTitle('Learning profile'),
+                const SizedBox(height: 8),
+                _profileCard([
+                  _row(
+                    Icons.school_outlined,
+                    'Grade level',
+                    subtitle: p.grade.isEmpty ? 'Not specified' : p.grade,
+                  ),
+                ]),
+                const SizedBox(height: 16),
+              ],
+              const SectionTitle('Account details'),
+              const SizedBox(height: 8),
+              _profileCard([
+                _row(Icons.mail_outline, 'Email', subtitle: p.email),
+                _row(Icons.phone_android, 'Phone', subtitle: '+880 ${p.phone}'),
+              ]),
+              const SizedBox(height: 16),
+              const SectionTitle('Profile actions'),
+              const SizedBox(height: 8),
+              _profileCard([
+                _row(
+                  Icons.edit_outlined,
+                  isTutor ? 'Edit tutor profile' : 'Edit student profile',
+                  onTap: _edit,
+                ),
+                if (isTutor)
+                  _row(
+                    Icons.location_on_outlined,
+                    'Set my tutor location',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const TutorLocationPickerScreen(),
+                      ),
+                    ),
+                  ),
+                if (isStudent) ...[
                   _row(
                     Icons.upload_file_outlined,
                     'Upload documents',
@@ -7636,32 +8052,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     onTap: () =>
                         showInfo(context, 'PDF reports are not available yet.'),
                   ),
-                  _row(
-                    Icons.settings_outlined,
-                    'Settings',
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => const SettingsScreen(),
-                      ),
+                ],
+                _row(
+                  Icons.settings_outlined,
+                  'Settings',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SettingsScreen(),
                     ),
                   ),
-                ],
+                ),
+              ]),
+              const SizedBox(height: 20),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(foregroundColor: C.danger),
+                onPressed: _loggingOut ? null : _logout,
+                child: _loggingOut
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Log out'),
               ),
-            ),
-            const SizedBox(height: 20),
-            OutlinedButton(
-              style: OutlinedButton.styleFrom(foregroundColor: C.danger),
-              onPressed: _loggingOut ? null : _logout,
-              child: _loggingOut
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Log out'),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

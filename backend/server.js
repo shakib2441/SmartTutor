@@ -7,6 +7,7 @@ require('dotenv').config();
 const pool = require('./db');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { requireAuth } = require('./auth');
 const nodemailer = require('nodemailer');
 
 const app = express();
@@ -26,78 +27,17 @@ const { createCommentReactionHandler } = require('./comment-reactions');
 const { createTutorGraphqlHandler } = require('./graphql-api');
 const { createTutorProfileImageStorage } = require('./tutor-profile-image-storage');
 const { createTutorProfileImageHandlers } = require('./tutor-profile-images');
+const { createBookingHandlers } = require('./bookings');
+const { createTutorProfileHandler } = require('./tutor-profiles');
 
 app.use(express.json());
 app.post('/graphql', createTutorGraphqlHandler(pool));
 
-/**
- * JWT authentication middleware
- * Protects routes that explicitly use requireAuth.
- */
-function requireAuth(req, res, next) {
-    const authHeader = req.headers.authorization;
-
-    if (
-        typeof authHeader !== 'string' ||
-        !authHeader.startsWith('Bearer ')
-    ) {
-        return res.status(401).json({
-            success: false,
-            message: 'Authentication token is required',
-        });
-    }
-
-    const token = authHeader.slice(7).trim();
-
-    if (!token) {
-        return res.status(401).json({
-            success: false,
-            message: 'Authentication token is required',
-        });
-    }
-
-    if (!process.env.JWT_SECRET) {
-        console.error('JWT_SECRET is not configured');
-
-        return res.status(500).json({
-            success: false,
-            message: 'Authentication service is not configured',
-        });
-    }
-
-    try {
-        const decoded = jwt.verify(
-            token,
-            process.env.JWT_SECRET,
-            {
-                issuer: 'smarttutor-api',
-                audience: 'smarttutor-app',
-            }
-        );
-
-        if (
-            typeof decoded === 'string' ||
-            !decoded.sub ||
-            !Number.isInteger(Number(decoded.sub)) ||
-            Number(decoded.sub) < 1
-        ) {
-            return res.status(401).json({
-                success: false,
-                message: 'Invalid authentication token',
-            });
-        }
-
-        req.auth = decoded;
-        next();
-    } catch (error) {
-        return res.status(401).json({
-            success: false,
-            message: error.name === 'TokenExpiredError'
-                ? 'Authentication token has expired'
-                : 'Invalid authentication token',
-        });
-    }
-}
+const bookingHandlers = createBookingHandlers(pool);
+app.post('/api/bookings', requireAuth, bookingHandlers.create);
+app.get('/api/bookings/my', requireAuth, bookingHandlers.list);
+app.patch('/api/bookings/:id/respond', requireAuth, bookingHandlers.respond);
+app.patch('/api/bookings/:id/cancel', requireAuth, bookingHandlers.cancel);
 
 const tutorProfileImageStorage = createTutorProfileImageStorage();
 const tutorProfileImageHandlers = createTutorProfileImageHandlers(
@@ -429,145 +369,7 @@ app.get('/api/tutors', async (req, res) => {
 ========================= */
 
 // Create a tutor profile for the authenticated tutor.
-app.post('/api/tutors/me', requireAuth, async (req, res) => {
-    try {
-        const userId = Number(req.auth.sub);
-
-        if (req.auth.role !== 'tutor') {
-            return res.status(403).json({
-                success: false,
-                message: 'Only tutor accounts can create tutor profiles',
-            });
-        }
-
-        const {
-            subject,
-            class_level,
-            monthly_fee,
-            education,
-            experience_years,
-            latitude,
-            longitude,
-        } = req.body;
-
-        if (
-            typeof subject !== 'string' ||
-            typeof class_level !== 'string' ||
-            typeof monthly_fee !== 'number' ||
-            !Number.isFinite(monthly_fee) ||
-            monthly_fee < 0 ||
-            !Number.isInteger(monthly_fee)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Valid subject, class_level and monthly_fee are required',
-            });
-        }
-
-        if (
-            education != null &&
-            (typeof education !== 'string' || education.trim().length > 150)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Education must be a string of up to 150 characters',
-            });
-        }
-
-        if (
-            experience_years != null &&
-            (!Number.isInteger(experience_years) ||
-                experience_years < 0 ||
-                experience_years > 60)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Experience years must be between 0 and 60',
-            });
-        }
-
-        const hasLatitude = latitude != null;
-        const hasLongitude = longitude != null;
-
-        if (
-            hasLatitude !== hasLongitude ||
-            (hasLatitude &&
-                (typeof latitude !== 'number' ||
-                    !Number.isFinite(latitude) ||
-                    latitude < -90 ||
-                    latitude > 90)) ||
-            (hasLongitude &&
-                (typeof longitude !== 'number' ||
-                    !Number.isFinite(longitude) ||
-                    longitude < -180 ||
-                    longitude > 180))
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Valid latitude and longitude must be provided together',
-            });
-        }
-
-        const profileData = await pool.query(
-            `SELECT full_name, area
-             FROM users
-             WHERE id = $1 AND role = 'tutor'`,
-            [userId]
-        );
-
-        if (profileData.rows.length === 0) {
-            return res.status(404).json({
-                success: false,
-                message: 'Tutor account not found',
-            });
-        }
-
-        const { full_name, area } = profileData.rows[0];
-
-        const result = await pool.query(
-            `INSERT INTO tutors
-    (user_id, name, subject, class_level, location,
-     monthly_fee, education, experience_years, latitude, longitude)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
- RETURNING id, user_id, name, subject, class_level,
-           location, monthly_fee, rating, is_available,
-           education, experience_years, intro_video_url,
-           profile_image_key, latitude, longitude`,
-            [
-                userId,
-                full_name,
-                subject.trim(),
-                class_level.trim(),
-                area,
-                monthly_fee,
-                education?.trim() || null,
-                experience_years ?? null,
-                latitude ?? null,
-                longitude ?? null,
-            ]
-        );
-
-        return res.status(201).json({
-            success: true,
-            message: 'Tutor profile created successfully',
-            tutor: result.rows[0],
-        });
-    } catch (error) {
-        if (error.code === '23505') {
-            return res.status(409).json({
-                success: false,
-                message: 'You already have a tutor profile',
-            });
-        }
-
-        console.error('Tutor profile creation failed:', error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: 'Failed to create tutor profile',
-        });
-    }
-});
+app.post('/api/tutors/me', requireAuth, createTutorProfileHandler(pool));
 
 
 // Get the authenticated tutor's own profile.

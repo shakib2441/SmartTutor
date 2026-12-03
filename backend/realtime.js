@@ -43,6 +43,9 @@ function attachRealtimeHandlers(io, pool, jwtSecret) {
     });
 
     io.on('connection', (socket) => {
+        // The authenticated JWT determines this private per-user notification room.
+        socket.join(`user:${socket.data.userId}`);
+
         socket.on('tutor:join', async (tutorId, acknowledge) => {
             if (typeof acknowledge !== 'function') return;
 

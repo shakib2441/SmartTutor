@@ -56,6 +56,16 @@ test('accepts a valid JWT and derives user ID from its subject', async () => {
 
     assert.ok(serverSocket);
     assert.equal(serverSocket.data.userId, 42);
+    assert.ok(serverSocket.rooms.has('user:42'));
+});
+
+test('authenticated users join only their own private notification room', async () => {
+    const first = await connectWithAuth({ token: createToken('42') });
+    const second = await connectWithAuth({ token: createToken('43') });
+    assert.ok(io.sockets.sockets.get(first.id).rooms.has('user:42'));
+    assert.ok(!io.sockets.sockets.get(first.id).rooms.has('user:43'));
+    assert.ok(io.sockets.sockets.get(second.id).rooms.has('user:43'));
+    assert.ok(!io.sockets.sockets.get(second.id).rooms.has('user:42'));
 });
 
 test('rejects JWTs with invalid subjects', async () => {

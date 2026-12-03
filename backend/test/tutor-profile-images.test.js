@@ -194,7 +194,8 @@ test('database failure removes the new image and leaves the previous reference i
 
 test('new tutor discovery and own-profile SQL select the image key', async () => {
     const serverSource = await fs.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const profileSource = await fs.readFile(path.join(__dirname, '..', 'tutor-profiles.js'), 'utf8');
     assert.match(serverSource, /t\.profile_image_key/);
-    assert.match(serverSource, /profile_image_key, latitude, longitude/);
+    assert.match(profileSource, /profile_image_key, latitude, longitude/);
     assert.match(serverSource, /\r?\n\s+profile_image_key,\r?\n\s+latitude,/);
 });
