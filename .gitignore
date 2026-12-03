@@ -37,3 +37,9 @@ backend/server_before_comments.js
 # Unnecessary temporary files
 mobile_app/lib/New Text Document.txt
 mobile_app/main_backup_before_demo_cleanup.txt
+# Local database dumps and backups
+/smarttutor_db_before_migration2.dump
+*.dump
+*.backup
+*.sql.gz
+/database-dumps/
