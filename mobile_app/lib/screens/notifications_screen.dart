@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/in_app_notification.dart';
 import '../services/notification_service.dart';
+import '../widgets/animated_button_interaction.dart';
 
 class NotificationBellButton extends StatelessWidget {
   const NotificationBellButton({
@@ -277,9 +278,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             children: [
               Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              FilledButton(
-                onPressed: _loadFirstPage,
-                child: const Text('Try again'),
+              AnimatedButtonInteraction(
+                child: FilledButton(
+                  onPressed: _loadFirstPage,
+                  child: const Text('Try again'),
+                ),
               ),
             ],
           ),

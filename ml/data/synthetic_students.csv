@@ -1,0 +1,301 @@
+student_id,subject,class_level,location,mode,min_fee,max_fee
+SYN-STU-0001,Chemistry,Class 8,Khulshi,offline,5000,9996
+SYN-STU-0002,Biology,SSC,Chandgaon,home,5000,14480
+SYN-STU-0003,Economics,SSC,Nasirabad,both,4000,16758
+SYN-STU-0004,Economics,Class 6,Nasirabad,online,3000,16653
+SYN-STU-0005,Physics,Class 10,Chandgaon,both,0,5408
+SYN-STU-0006,Chemistry,Class 10,Halishahar,offline,3000,4894
+SYN-STU-0007,Biology,Class 6,Halishahar,offline,4000,9439
+SYN-STU-0008,Bangla,Class 10,Agrabad,both,4000,14743
+SYN-STU-0009,English,Class 8,Agrabad,home,4000,15874
+SYN-STU-0010,Bangla,Class 10,Khulshi,offline,2000,6831
+SYN-STU-0011,Bangla,Class 8,Halishahar,online,3000,9346
+SYN-STU-0012,Accounting,HSC,Nasirabad,offline,3000,7971
+SYN-STU-0013,Economics,Class 9,Muradpur,home,2000,15736
+SYN-STU-0014,Mathematics,Class 8,Oxygen,home,3000,4673
+SYN-STU-0015,History,Class 9,Halishahar,both,4000,11234
+SYN-STU-0016,Chemistry,Class 6,Halishahar,home,3000,8999
+SYN-STU-0017,Mathematics,Class 7,Chandgaon,home,4000,13610
+SYN-STU-0018,ICT,Class 10,Chandgaon,offline,4000,13207
+SYN-STU-0019,Chemistry,Class 9,Panchlaish,online,2000,17140
+SYN-STU-0020,Biology,Class 7,Patenga,online,4000,17136
+SYN-STU-0021,Biology,Class 9,Agrabad,offline,0,12742
+SYN-STU-0022,Physics,HSC,Muradpur,home,4000,16177
+SYN-STU-0023,General Science,Class 6,Agrabad,home,2000,17063
+SYN-STU-0024,Chemistry,Class 10,GEC Circle,offline,0,14765
+SYN-STU-0025,Chemistry,Class 7,Halishahar,offline,3000,14951
+SYN-STU-0026,Bangla,Class 10,Nasirabad,home,0,7393
+SYN-STU-0027,General Science,Class 8,Muradpur,home,2000,5589
+SYN-STU-0028,Mathematics,Class 10,Halishahar,home,3000,6199
+SYN-STU-0029,Chemistry,Class 6,Halishahar,online,3000,12364
+SYN-STU-0030,General Science,Class 10,Chandgaon,online,4000,6075
+SYN-STU-0031,Economics,Class 8,Patenga,online,0,14697
+SYN-STU-0032,History,SSC,Panchlaish,offline,0,17200
+SYN-STU-0033,Biology,Class 6,Halishahar,home,4000,10701
+SYN-STU-0034,Chemistry,SSC,Muradpur,home,0,14994
+SYN-STU-0035,General Science,Class 9,Agrabad,both,0,5102
+SYN-STU-0036,ICT,Class 8,Patenga,online,4000,12611
+SYN-STU-0037,Higher Math,SSC,Khulshi,both,5000,9494
+SYN-STU-0038,Chemistry,Class 8,Patenga,home,5000,11085
+SYN-STU-0039,Chemistry,Class 9,Khulshi,online,2000,15008
+SYN-STU-0040,Higher Math,Class 6,Halishahar,both,3000,10373
+SYN-STU-0041,Mathematics,HSC,Chandgaon,both,3000,10015
+SYN-STU-0042,Accounting,HSC,GEC Circle,both,3000,7596
+SYN-STU-0043,Bangla,Class 7,Khulshi,both,4000,6022
+SYN-STU-0044,Chemistry,HSC,Khulshi,both,5000,11657
+SYN-STU-0045,Bangla,Class 8,Muradpur,online,2000,13490
+SYN-STU-0046,Accounting,HSC,Muradpur,online,0,6709
+SYN-STU-0047,General Science,Class 9,Muradpur,offline,0,12068
+SYN-STU-0048,Chemistry,Class 7,Agrabad,offline,5000,9808
+SYN-STU-0049,Chemistry,Class 9,Khulshi,both,3000,6494
+SYN-STU-0050,Higher Math,Class 9,Oxygen,home,5000,6580
+SYN-STU-0051,Biology,SSC,Nasirabad,home,5000,15999
+SYN-STU-0052,Higher Math,Class 7,Panchlaish,both,3000,6525
+SYN-STU-0053,General Science,Class 7,Panchlaish,online,2000,9642
+SYN-STU-0054,Bangla,Class 7,Oxygen,home,0,12934
+SYN-STU-0055,Economics,Class 7,Oxygen,both,5000,8272
+SYN-STU-0056,Accounting,Class 7,Halishahar,online,2000,5001
+SYN-STU-0057,Mathematics,Class 10,Agrabad,home,0,4595
+SYN-STU-0058,Chemistry,Class 9,Muradpur,home,4000,9743
+SYN-STU-0059,Accounting,Class 9,Panchlaish,both,0,8935
+SYN-STU-0060,Mathematics,HSC,Halishahar,online,4000,10117
+SYN-STU-0061,Biology,HSC,GEC Circle,both,2000,5394
+SYN-STU-0062,English,Class 7,Oxygen,offline,0,14358
+SYN-STU-0063,Mathematics,Class 6,Chandgaon,home,3000,13344
+SYN-STU-0064,General Science,Class 7,Patenga,both,2000,5331
+SYN-STU-0065,Mathematics,HSC,Nasirabad,offline,2000,16390
+SYN-STU-0066,Biology,SSC,Chandgaon,offline,4000,17626
+SYN-STU-0067,Bangla,Class 7,Oxygen,home,2000,8418
+SYN-STU-0068,Biology,SSC,Halishahar,both,4000,16648
+SYN-STU-0069,Economics,HSC,Halishahar,both,4000,12983
+SYN-STU-0070,Biology,Class 9,Muradpur,both,3000,13951
+SYN-STU-0071,English,HSC,Patenga,home,3000,6295
+SYN-STU-0072,Physics,Class 6,Muradpur,online,2000,11309
+SYN-STU-0073,English,Class 10,Agrabad,offline,4000,17141
+SYN-STU-0074,Higher Math,Class 8,Nasirabad,both,2000,16031
+SYN-STU-0075,Bangla,HSC,Panchlaish,online,5000,13332
+SYN-STU-0076,English,SSC,Agrabad,offline,4000,15544
+SYN-STU-0077,Biology,Class 9,Khulshi,home,5000,14360
+SYN-STU-0078,Chemistry,HSC,Panchlaish,online,3000,14358
+SYN-STU-0079,Chemistry,Class 6,Patenga,online,0,8369
+SYN-STU-0080,Bangla,Class 8,Panchlaish,both,0,13251
+SYN-STU-0081,ICT,Class 10,Khulshi,offline,5000,11407
+SYN-STU-0082,English,Class 8,Chandgaon,both,5000,9565
+SYN-STU-0083,Mathematics,Class 9,GEC Circle,online,4000,6769
+SYN-STU-0084,General Science,HSC,Agrabad,both,3000,9263
+SYN-STU-0085,History,Class 8,Muradpur,home,0,15440
+SYN-STU-0086,Bangla,Class 9,Patenga,home,4000,9052
+SYN-STU-0087,Accounting,Class 7,Agrabad,online,3000,7073
+SYN-STU-0088,Chemistry,Class 10,GEC Circle,online,4000,8180
+SYN-STU-0089,General Science,Class 9,Khulshi,offline,5000,14408
+SYN-STU-0090,General Science,HSC,Muradpur,both,0,15793
+SYN-STU-0091,English,Class 8,Patenga,online,4000,14851
+SYN-STU-0092,History,Class 6,Patenga,online,4000,15019
+SYN-STU-0093,History,Class 8,Muradpur,online,2000,13825
+SYN-STU-0094,Biology,HSC,Panchlaish,offline,3000,7545
+SYN-STU-0095,General Science,Class 9,Agrabad,home,3000,17887
+SYN-STU-0096,Higher Math,Class 8,Agrabad,both,0,12450
+SYN-STU-0097,Mathematics,HSC,Nasirabad,online,0,16695
+SYN-STU-0098,ICT,Class 8,Patenga,offline,5000,15183
+SYN-STU-0099,Accounting,Class 8,GEC Circle,offline,0,13856
+SYN-STU-0100,Chemistry,Class 6,Halishahar,online,4000,12408
+SYN-STU-0101,General Science,Class 8,GEC Circle,both,5000,9515
+SYN-STU-0102,Accounting,Class 10,Chandgaon,home,2000,6714
+SYN-STU-0103,Bangla,Class 7,Patenga,offline,0,16997
+SYN-STU-0104,Bangla,Class 7,Oxygen,home,2000,12300
+SYN-STU-0105,Accounting,Class 7,Halishahar,both,3000,7453
+SYN-STU-0106,General Science,Class 9,Halishahar,offline,5000,7141
+SYN-STU-0107,Physics,HSC,Oxygen,online,5000,6834
+SYN-STU-0108,ICT,Class 7,Halishahar,home,4000,11443
+SYN-STU-0109,Accounting,Class 8,Panchlaish,offline,5000,12984
+SYN-STU-0110,General Science,Class 7,Nasirabad,online,0,4337
+SYN-STU-0111,Biology,Class 10,GEC Circle,offline,0,4163
+SYN-STU-0112,Physics,Class 9,Chandgaon,home,5000,7310
+SYN-STU-0113,Chemistry,Class 10,Khulshi,home,0,6656
+SYN-STU-0114,Mathematics,Class 9,Patenga,home,5000,17456
+SYN-STU-0115,ICT,SSC,Patenga,offline,4000,9974
+SYN-STU-0116,Biology,HSC,Chandgaon,home,4000,15127
+SYN-STU-0117,Mathematics,SSC,Nasirabad,offline,0,5130
+SYN-STU-0118,English,Class 8,Oxygen,both,5000,11294
+SYN-STU-0119,General Science,Class 10,Agrabad,online,3000,10056
+SYN-STU-0120,Mathematics,Class 8,Patenga,home,4000,10220
+SYN-STU-0121,Bangla,Class 10,Muradpur,home,5000,12168
+SYN-STU-0122,Economics,Class 7,Khulshi,online,4000,6121
+SYN-STU-0123,Biology,Class 10,Nasirabad,home,0,17130
+SYN-STU-0124,English,SSC,GEC Circle,home,3000,11023
+SYN-STU-0125,Mathematics,Class 8,Khulshi,offline,3000,17031
+SYN-STU-0126,Bangla,Class 6,Halishahar,both,5000,11809
+SYN-STU-0127,Accounting,HSC,Panchlaish,home,3000,9787
+SYN-STU-0128,Bangla,Class 6,Patenga,both,0,11859
+SYN-STU-0129,ICT,Class 6,Nasirabad,online,2000,12558
+SYN-STU-0130,Biology,Class 7,Panchlaish,both,5000,12072
+SYN-STU-0131,History,Class 9,Chandgaon,both,0,8640
+SYN-STU-0132,Bangla,Class 9,Nasirabad,both,4000,10959
+SYN-STU-0133,Mathematics,Class 8,Patenga,offline,2000,7436
+SYN-STU-0134,Chemistry,Class 9,Panchlaish,home,5000,10563
+SYN-STU-0135,Bangla,Class 6,Halishahar,online,5000,8922
+SYN-STU-0136,General Science,Class 8,Nasirabad,offline,4000,12342
+SYN-STU-0137,Economics,SSC,Halishahar,home,0,4826
+SYN-STU-0138,ICT,HSC,Patenga,online,3000,16740
+SYN-STU-0139,Accounting,Class 10,Patenga,home,0,5835
+SYN-STU-0140,Bangla,HSC,Panchlaish,offline,5000,9726
+SYN-STU-0141,Economics,Class 10,Patenga,home,2000,15562
+SYN-STU-0142,History,Class 7,Halishahar,offline,0,12928
+SYN-STU-0143,Biology,Class 10,Halishahar,home,3000,4523
+SYN-STU-0144,Higher Math,Class 10,Chandgaon,offline,3000,5720
+SYN-STU-0145,Accounting,SSC,Halishahar,offline,3000,7824
+SYN-STU-0146,Chemistry,SSC,Nasirabad,both,5000,10073
+SYN-STU-0147,Economics,Class 9,Nasirabad,offline,3000,14663
+SYN-STU-0148,Physics,HSC,Chandgaon,home,0,16329
+SYN-STU-0149,Chemistry,Class 7,Oxygen,home,5000,14263
+SYN-STU-0150,General Science,Class 7,Khulshi,both,3000,16496
+SYN-STU-0151,Economics,SSC,Nasirabad,offline,0,6393
+SYN-STU-0152,Economics,Class 7,Panchlaish,both,3000,6768
+SYN-STU-0153,Economics,Class 8,Muradpur,both,3000,15821
+SYN-STU-0154,Chemistry,Class 6,GEC Circle,both,0,13615
+SYN-STU-0155,Biology,HSC,Chandgaon,home,2000,5065
+SYN-STU-0156,Biology,SSC,Agrabad,offline,3000,15583
+SYN-STU-0157,ICT,SSC,Oxygen,both,5000,12408
+SYN-STU-0158,Biology,HSC,GEC Circle,online,3000,7594
+SYN-STU-0159,Physics,Class 6,Khulshi,home,5000,9506
+SYN-STU-0160,Higher Math,Class 10,Patenga,home,0,15398
+SYN-STU-0161,Bangla,Class 7,Agrabad,both,0,17106
+SYN-STU-0162,Chemistry,Class 6,Agrabad,both,2000,10123
+SYN-STU-0163,Accounting,Class 10,Halishahar,both,5000,14311
+SYN-STU-0164,Accounting,Class 7,Oxygen,both,0,4614
+SYN-STU-0165,Mathematics,HSC,Panchlaish,home,5000,16112
+SYN-STU-0166,History,Class 6,Panchlaish,offline,4000,14694
+SYN-STU-0167,Economics,HSC,Halishahar,online,2000,15129
+SYN-STU-0168,Mathematics,Class 10,Patenga,offline,5000,7866
+SYN-STU-0169,Mathematics,HSC,Muradpur,both,4000,6336
+SYN-STU-0170,Mathematics,Class 6,Muradpur,offline,2000,11861
+SYN-STU-0171,General Science,HSC,Halishahar,online,2000,6045
+SYN-STU-0172,General Science,SSC,Nasirabad,online,4000,13387
+SYN-STU-0173,Higher Math,Class 7,Chandgaon,both,3000,15998
+SYN-STU-0174,Accounting,Class 6,Chandgaon,online,3000,7975
+SYN-STU-0175,General Science,Class 7,Khulshi,online,4000,11493
+SYN-STU-0176,History,Class 10,Halishahar,both,4000,15252
+SYN-STU-0177,ICT,Class 9,GEC Circle,both,2000,14486
+SYN-STU-0178,General Science,SSC,Chandgaon,both,0,4655
+SYN-STU-0179,Biology,SSC,Muradpur,home,0,13906
+SYN-STU-0180,General Science,Class 7,Panchlaish,online,5000,13900
+SYN-STU-0181,Accounting,Class 10,Agrabad,both,4000,15188
+SYN-STU-0182,Economics,Class 9,GEC Circle,online,2000,14057
+SYN-STU-0183,Chemistry,Class 6,Agrabad,online,4000,10932
+SYN-STU-0184,ICT,Class 9,Muradpur,both,5000,14838
+SYN-STU-0185,Higher Math,Class 9,Nasirabad,both,4000,8608
+SYN-STU-0186,Economics,Class 8,GEC Circle,home,0,11235
+SYN-STU-0187,Biology,HSC,Agrabad,both,0,15910
+SYN-STU-0188,Mathematics,Class 7,Panchlaish,offline,4000,14837
+SYN-STU-0189,Biology,Class 9,Khulshi,home,4000,16818
+SYN-STU-0190,History,Class 6,Patenga,online,4000,13530
+SYN-STU-0191,History,Class 9,Nasirabad,offline,2000,9566
+SYN-STU-0192,English,Class 9,GEC Circle,home,5000,13827
+SYN-STU-0193,Economics,Class 7,Panchlaish,home,4000,11363
+SYN-STU-0194,General Science,Class 6,Chandgaon,offline,5000,15385
+SYN-STU-0195,Physics,SSC,GEC Circle,offline,0,12667
+SYN-STU-0196,General Science,Class 10,Agrabad,home,2000,8436
+SYN-STU-0197,Chemistry,Class 7,Chandgaon,both,2000,14303
+SYN-STU-0198,General Science,Class 9,Khulshi,home,5000,14560
+SYN-STU-0199,Bangla,Class 8,Agrabad,online,4000,7981
+SYN-STU-0200,Physics,Class 6,Patenga,offline,3000,13119
+SYN-STU-0201,Biology,SSC,Halishahar,online,5000,16461
+SYN-STU-0202,Physics,Class 10,Khulshi,home,2000,13559
+SYN-STU-0203,Biology,SSC,Panchlaish,offline,0,12017
+SYN-STU-0204,Physics,Class 10,Chandgaon,home,2000,6510
+SYN-STU-0205,General Science,Class 8,Chandgaon,online,2000,13449
+SYN-STU-0206,Mathematics,HSC,Chandgaon,offline,0,8628
+SYN-STU-0207,History,Class 7,Nasirabad,home,2000,4775
+SYN-STU-0208,Biology,SSC,Chandgaon,both,0,10300
+SYN-STU-0209,Accounting,Class 9,Patenga,home,0,13701
+SYN-STU-0210,Economics,Class 10,Oxygen,offline,4000,10914
+SYN-STU-0211,Bangla,Class 10,GEC Circle,offline,0,13280
+SYN-STU-0212,Biology,Class 10,Oxygen,home,3000,9856
+SYN-STU-0213,Accounting,Class 8,Halishahar,home,4000,9926
+SYN-STU-0214,History,Class 7,Agrabad,offline,2000,15664
+SYN-STU-0215,Accounting,Class 7,Oxygen,both,0,7375
+SYN-STU-0216,Higher Math,Class 10,Halishahar,both,2000,12532
+SYN-STU-0217,Bangla,Class 6,Khulshi,online,3000,13501
+SYN-STU-0218,Bangla,HSC,Panchlaish,home,5000,11060
+SYN-STU-0219,Higher Math,Class 8,Patenga,home,2000,5632
+SYN-STU-0220,English,HSC,Panchlaish,online,4000,13558
+SYN-STU-0221,Chemistry,Class 9,Muradpur,both,5000,7064
+SYN-STU-0222,General Science,Class 7,Agrabad,online,5000,7504
+SYN-STU-0223,Biology,HSC,Muradpur,offline,3000,10985
+SYN-STU-0224,Higher Math,Class 8,Halishahar,online,2000,8279
+SYN-STU-0225,English,Class 8,Patenga,home,3000,7518
+SYN-STU-0226,History,SSC,Patenga,home,4000,8770
+SYN-STU-0227,Physics,Class 10,Patenga,both,5000,17766
+SYN-STU-0228,Physics,Class 7,Panchlaish,offline,0,10026
+SYN-STU-0229,Economics,HSC,Panchlaish,home,4000,5665
+SYN-STU-0230,History,Class 10,Muradpur,home,0,16338
+SYN-STU-0231,Higher Math,Class 7,Chandgaon,home,2000,12684
+SYN-STU-0232,ICT,Class 6,Halishahar,offline,3000,13587
+SYN-STU-0233,Physics,SSC,Nasirabad,online,2000,5498
+SYN-STU-0234,Economics,SSC,Oxygen,home,4000,14087
+SYN-STU-0235,History,Class 9,Chandgaon,home,3000,10450
+SYN-STU-0236,Higher Math,SSC,Nasirabad,offline,2000,7169
+SYN-STU-0237,Higher Math,Class 8,Halishahar,online,5000,16583
+SYN-STU-0238,Accounting,Class 6,Muradpur,offline,4000,5975
+SYN-STU-0239,Chemistry,Class 10,Agrabad,offline,4000,6506
+SYN-STU-0240,English,Class 9,Panchlaish,online,4000,10432
+SYN-STU-0241,Mathematics,Class 10,Agrabad,home,0,5170
+SYN-STU-0242,Bangla,HSC,Halishahar,home,3000,5731
+SYN-STU-0243,ICT,Class 6,Agrabad,offline,3000,7608
+SYN-STU-0244,History,Class 9,GEC Circle,offline,3000,7686
+SYN-STU-0245,Mathematics,SSC,GEC Circle,both,5000,7840
+SYN-STU-0246,History,Class 6,Panchlaish,online,3000,14761
+SYN-STU-0247,Higher Math,Class 6,GEC Circle,offline,3000,13677
+SYN-STU-0248,ICT,SSC,Chandgaon,home,2000,9889
+SYN-STU-0249,Higher Math,SSC,Agrabad,online,4000,9032
+SYN-STU-0250,Higher Math,SSC,Oxygen,both,2000,10275
+SYN-STU-0251,Biology,SSC,Halishahar,offline,3000,17494
+SYN-STU-0252,ICT,Class 6,Agrabad,home,0,13648
+SYN-STU-0253,General Science,HSC,Halishahar,offline,2000,6240
+SYN-STU-0254,Accounting,Class 7,Panchlaish,home,5000,13846
+SYN-STU-0255,Higher Math,Class 6,Muradpur,offline,5000,13888
+SYN-STU-0256,Physics,Class 9,Nasirabad,home,0,6868
+SYN-STU-0257,Bangla,SSC,GEC Circle,offline,3000,16947
+SYN-STU-0258,Accounting,Class 6,Halishahar,home,0,7196
+SYN-STU-0259,Higher Math,HSC,Patenga,offline,5000,9765
+SYN-STU-0260,Physics,Class 7,Oxygen,offline,3000,14873
+SYN-STU-0261,Mathematics,Class 9,Muradpur,offline,4000,15199
+SYN-STU-0262,History,Class 9,GEC Circle,home,3000,5667
+SYN-STU-0263,Bangla,Class 6,Agrabad,both,2000,13213
+SYN-STU-0264,General Science,Class 9,Oxygen,both,2000,11293
+SYN-STU-0265,Biology,HSC,Nasirabad,both,0,4773
+SYN-STU-0266,Mathematics,HSC,Nasirabad,home,0,14057
+SYN-STU-0267,General Science,HSC,Oxygen,offline,2000,10235
+SYN-STU-0268,Biology,Class 7,Nasirabad,online,5000,6826
+SYN-STU-0269,Higher Math,SSC,Nasirabad,online,3000,13581
+SYN-STU-0270,Higher Math,SSC,Muradpur,offline,0,8367
+SYN-STU-0271,Mathematics,SSC,Agrabad,home,4000,10964
+SYN-STU-0272,Chemistry,Class 9,GEC Circle,online,0,6324
+SYN-STU-0273,Bangla,Class 9,Halishahar,both,2000,4454
+SYN-STU-0274,English,Class 9,Khulshi,online,0,12072
+SYN-STU-0275,ICT,Class 10,Nasirabad,online,2000,17565
+SYN-STU-0276,ICT,HSC,Oxygen,offline,5000,13992
+SYN-STU-0277,Bangla,Class 7,Oxygen,home,3000,12259
+SYN-STU-0278,Physics,Class 6,Nasirabad,both,5000,12153
+SYN-STU-0279,ICT,Class 7,Halishahar,online,5000,17498
+SYN-STU-0280,Physics,Class 9,Patenga,both,4000,17285
+SYN-STU-0281,Economics,Class 9,Khulshi,offline,2000,8295
+SYN-STU-0282,Bangla,Class 6,Panchlaish,both,4000,13391
+SYN-STU-0283,Economics,Class 10,Panchlaish,online,3000,6827
+SYN-STU-0284,Economics,Class 6,Patenga,online,5000,14525
+SYN-STU-0285,Economics,Class 9,Panchlaish,home,4000,17489
+SYN-STU-0286,Economics,SSC,GEC Circle,offline,2000,15396
+SYN-STU-0287,Chemistry,Class 10,Patenga,home,4000,10223
+SYN-STU-0288,Accounting,Class 9,Muradpur,both,0,9207
+SYN-STU-0289,Mathematics,Class 9,Halishahar,both,2000,16039
+SYN-STU-0290,History,HSC,Oxygen,online,2000,13456
+SYN-STU-0291,History,Class 6,Patenga,both,3000,5768
+SYN-STU-0292,General Science,SSC,Muradpur,online,2000,12290
+SYN-STU-0293,ICT,Class 9,Panchlaish,home,3000,14758
+SYN-STU-0294,Physics,Class 6,GEC Circle,home,0,10176
+SYN-STU-0295,ICT,Class 7,GEC Circle,home,4000,10068
+SYN-STU-0296,Chemistry,Class 9,Panchlaish,online,2000,17635
+SYN-STU-0297,ICT,Class 10,Muradpur,online,2000,14738
+SYN-STU-0298,Chemistry,SSC,Panchlaish,online,2000,7270
+SYN-STU-0299,History,Class 9,Halishahar,online,2000,6959
+SYN-STU-0300,Physics,Class 8,Nasirabad,offline,5000,8579

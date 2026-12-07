@@ -1,0 +1,101 @@
+tutor_id,name,subject,class_level,location,monthly_fee,teaching_mode,rating,is_available,experience_years,review_count,is_synthetic
+SYN-TUT-001,Tasnim Rahman,ICT,"Class 6, Class 7, Class 9, SSC",Oxygen,7000,online,3.56,True,22,103,True
+SYN-TUT-002,Arif Siddique,ICT,"Class 6, Class 7, Class 8, Class 9, Class 10",Chandgaon,5750,online,3.78,True,11,20,True
+SYN-TUT-003,Raihan Uddin,"Accounting, Economics","Class 9, HSC",Agrabad,9000,offline,4.39,True,19,21,True
+SYN-TUT-004,Fahim Uddin,ICT,"Class 7, Class 10",GEC Circle,7500,online,3.96,True,25,42,True
+SYN-TUT-005,Hasan Hossain,"Physics, ICT","Class 6, Class 7, Class 10, SSC",Agrabad,7500,online,4.25,True,13,103,True
+SYN-TUT-006,Afsana Islam,Physics,"Class 6, Class 8, Class 9, SSC",Panchlaish,7000,online,3.7,True,22,81,True
+SYN-TUT-007,Afsana Hossain,Chemistry,"Class 6, Class 7, Class 8, Class 9, SSC",Patenga,4500,offline,4.25,True,2,20,True
+SYN-TUT-008,Tanvir Alam,"Biology, Mathematics","Class 6, Class 8, Class 9",Oxygen,6250,offline,4.15,True,14,12,True
+SYN-TUT-009,Mahmud Mahmud,Bangla,"Class 6, Class 7, Class 8, HSC",Chandgaon,7250,online,3.69,False,18,30,True
+SYN-TUT-010,Nusrat Mahmud,"Chemistry, Accounting","Class 8, Class 9, SSC, HSC",Muradpur,3500,online,3.45,True,1,101,True
+SYN-TUT-011,Tanvir Uddin,Physics,"Class 6, Class 9, Class 10, SSC, HSC",Muradpur,6500,both,3.74,False,24,51,True
+SYN-TUT-012,Mahmud Hossain,ICT,"Class 6, Class 7, Class 8, SSC, HSC",Muradpur,9250,both,4.07,True,19,38,True
+SYN-TUT-013,Jannat Islam,Biology,"Class 7, Class 8, SSC, HSC",Halishahar,9250,offline,4.44,True,22,56,True
+SYN-TUT-014,Arif Rahman,ICT,"Class 6, Class 8, SSC",Patenga,8500,online,3.67,True,15,13,True
+SYN-TUT-015,Ahsan Mahmud,Accounting,"Class 7, Class 8",Oxygen,6500,online,3.78,True,6,100,True
+SYN-TUT-016,Hasan Uddin,"General Science, Chemistry","Class 6, Class 7, Class 8",Nasirabad,5750,both,3.89,False,8,39,True
+SYN-TUT-017,Tawhid Alam,Accounting,"Class 8, Class 10, HSC",Agrabad,9250,both,3.68,True,26,96,True
+SYN-TUT-018,Farhana Siddique,Chemistry,"Class 6, Class 7, Class 9, Class 10, SSC",Chandgaon,4500,online,4.22,True,4,57,True
+SYN-TUT-019,Tasnim Mahmud,"Biology, English","Class 8, Class 9, SSC, HSC",Oxygen,3500,both,3.77,False,4,64,True
+SYN-TUT-020,Farhana Uddin,General Science,"Class 7, SSC, HSC",Chandgaon,5750,online,3.66,False,18,82,True
+SYN-TUT-021,Samira Rahman,"Higher Math, Chemistry","Class 6, Class 9",Halishahar,8750,online,4.45,True,24,43,True
+SYN-TUT-022,Nusrat Islam,Physics,"Class 9, Class 10",Nasirabad,5750,both,3.81,True,16,82,True
+SYN-TUT-023,Samira Islam,Economics,"Class 6, Class 7, Class 8, Class 9, HSC",Nasirabad,8750,both,4.13,True,17,104,True
+SYN-TUT-024,Sadia Siddique,Biology,"Class 6, Class 7, Class 8, Class 10, SSC",Khulshi,7750,both,3.93,True,25,92,True
+SYN-TUT-025,Ahsan Alam,ICT,"Class 6, Class 7, SSC",Panchlaish,4000,offline,3.79,True,5,92,True
+SYN-TUT-026,Raihan Siddique,"ICT, Economics","Class 6, Class 9, Class 10, SSC, HSC",Chandgaon,6250,offline,3.52,True,0,104,True
+SYN-TUT-027,Samira Alam,Accounting,"Class 7, Class 10, HSC",Oxygen,6500,online,3.96,True,20,7,True
+SYN-TUT-028,Tasnim Rahman,Accounting,"Class 6, Class 8, HSC",Muradpur,6750,both,3.89,True,5,51,True
+SYN-TUT-029,Nusrat Alam,"ICT, Physics","Class 6, Class 7, HSC",Oxygen,7000,online,4.04,True,23,64,True
+SYN-TUT-030,Tasnim Uddin,Biology,"Class 7, Class 8",Patenga,7000,online,4.13,False,22,24,True
+SYN-TUT-031,Nusrat Siddique,ICT,"Class 7, Class 8, Class 9, HSC",Chandgaon,5000,online,4.04,True,11,85,True
+SYN-TUT-032,Afsana Alam,ICT,"Class 6, Class 7",Khulshi,5250,both,4.06,True,12,94,True
+SYN-TUT-033,Arif Khan,English,"Class 8, Class 9, HSC",Halishahar,3750,online,3.63,True,4,32,True
+SYN-TUT-034,Zarin Alam,Accounting,"Class 6, Class 8, Class 10",Oxygen,6250,both,3.73,True,22,9,True
+SYN-TUT-035,Ahsan Alam,Mathematics,"Class 7, Class 8, HSC",Agrabad,6000,offline,4.27,True,16,23,True
+SYN-TUT-036,Nusrat Islam,"English, Bangla","Class 7, Class 9, Class 10, SSC, HSC",Agrabad,6750,both,3.89,True,15,33,True
+SYN-TUT-037,Hasan Hossain,Chemistry,"Class 6, Class 8",Chandgaon,5000,offline,3.69,True,2,51,True
+SYN-TUT-038,Fahim Mahmud,General Science,"Class 6, Class 7, Class 9, SSC, HSC",Muradpur,6750,both,4.38,True,16,87,True
+SYN-TUT-039,Arif Rahman,"Biology, General Science","Class 6, Class 9, Class 10",Muradpur,7750,offline,4.22,True,20,90,True
+SYN-TUT-040,Sakib Islam,Chemistry,"Class 8, Class 9",Chandgaon,6500,both,3.9,True,11,104,True
+SYN-TUT-041,Afsana Akter,English,"Class 8, Class 10, HSC",Halishahar,7000,both,3.53,True,5,0,True
+SYN-TUT-042,Farhana Akter,ICT,"Class 8, Class 9",Muradpur,4500,both,3.97,True,4,78,True
+SYN-TUT-043,Arif Alam,ICT,"Class 8, HSC",Oxygen,5500,online,3.86,True,12,7,True
+SYN-TUT-044,Samira Islam,Mathematics,"Class 6, Class 7, SSC, HSC",Panchlaish,5500,online,4.14,True,3,116,True
+SYN-TUT-045,Nusrat Hossain,Chemistry,"Class 6, Class 7, Class 9",Khulshi,8000,both,3.71,True,14,36,True
+SYN-TUT-046,Afsana Khan,"General Science, Higher Math","Class 6, Class 7, Class 8, Class 9, HSC",Patenga,4500,online,4.07,True,10,54,True
+SYN-TUT-047,Zarin Islam,General Science,"SSC, HSC",Halishahar,3250,both,3.74,True,0,52,True
+SYN-TUT-048,Samira Islam,Higher Math,"Class 8, Class 10, SSC, HSC",Chandgaon,5250,both,4.01,True,12,79,True
+SYN-TUT-049,Jannat Rahman,ICT,"Class 6, Class 7, SSC",Chandgaon,8500,offline,4.22,True,19,49,True
+SYN-TUT-050,Jannat Mahmud,Mathematics,"Class 6, Class 10",Patenga,6750,both,3.5,False,7,21,True
+SYN-TUT-051,Hasan Mahmud,"Mathematics, Economics","Class 6, Class 7, Class 10, HSC",Muradpur,7500,online,3.75,True,20,43,True
+SYN-TUT-052,Tawhid Hossain,ICT,"Class 6, Class 7, Class 8, HSC",Panchlaish,6250,both,4.33,True,22,97,True
+SYN-TUT-053,Tanvir Chowdhury,"Bangla, Biology","Class 6, Class 10, SSC, HSC",Chandgaon,6500,offline,3.59,False,15,31,True
+SYN-TUT-054,Anika Akter,History,"Class 10, SSC",Agrabad,6000,offline,4.05,True,9,32,True
+SYN-TUT-055,Tawhid Uddin,Higher Math,"Class 6, Class 10, SSC",Muradpur,4250,online,4.23,True,4,113,True
+SYN-TUT-056,Tawhid Uddin,Physics,"Class 7, Class 9, Class 10, HSC",Chandgaon,7500,both,3.89,True,16,95,True
+SYN-TUT-057,Arif Uddin,"Accounting, Chemistry","Class 9, SSC",Halishahar,6500,offline,3.93,True,5,102,True
+SYN-TUT-058,Hasan Siddique,Mathematics,"Class 8, Class 10",Nasirabad,6000,offline,4.35,True,13,67,True
+SYN-TUT-059,Mahmud Chowdhury,English,"Class 8, Class 9, SSC",Patenga,3750,offline,3.4,False,5,107,True
+SYN-TUT-060,Sadia Islam,Chemistry,"Class 6, Class 7, Class 8, HSC",Khulshi,8500,offline,3.75,True,19,10,True
+SYN-TUT-061,Mahmud Akter,ICT,"Class 6, Class 7, Class 8, Class 10",Panchlaish,4500,both,4.21,True,9,27,True
+SYN-TUT-062,Tawhid Hossain,English,"Class 8, Class 10",Oxygen,5750,offline,3.81,True,16,74,True
+SYN-TUT-063,Tanvir Islam,"Biology, History","Class 9, Class 10, SSC",Agrabad,7000,online,4.39,True,16,29,True
+SYN-TUT-064,Hasan Alam,"Accounting, Bangla","Class 10, SSC",Nasirabad,8000,online,3.89,False,16,83,True
+SYN-TUT-065,Sakib Chowdhury,Physics,"Class 6, Class 7, Class 10, SSC, HSC",Panchlaish,9500,offline,4.23,True,28,53,True
+SYN-TUT-066,Arif Rahman,"Accounting, Bangla","Class 8, Class 9, Class 10, SSC, HSC",Patenga,8250,offline,3.62,True,15,41,True
+SYN-TUT-067,Samira Khan,Economics,"Class 6, Class 7, Class 10, SSC, HSC",Panchlaish,6500,online,3.87,True,15,77,True
+SYN-TUT-068,Afsana Mahmud,Accounting,"Class 6, Class 8, Class 9, Class 10, HSC",Oxygen,7750,offline,4.36,True,17,0,True
+SYN-TUT-069,Farhana Rahman,Physics,"Class 6, Class 9",Patenga,10000,offline,4.41,True,26,54,True
+SYN-TUT-070,Sakib Akter,Biology,"Class 6, Class 9, SSC",Khulshi,7000,offline,4.33,True,24,20,True
+SYN-TUT-071,Tanvir Hossain,History,"Class 7, Class 9, HSC",Agrabad,8500,both,4.37,True,26,120,True
+SYN-TUT-072,Jannat Hossain,Higher Math,"Class 7, SSC",Halishahar,6250,online,3.43,True,0,77,True
+SYN-TUT-073,Tawhid Akter,"Accounting, Economics","Class 9, Class 10, SSC",Patenga,10500,online,4.15,True,28,51,True
+SYN-TUT-074,Fahim Akter,"Physics, Mathematics","Class 8, Class 9, Class 10",Oxygen,9000,both,4.43,True,26,13,True
+SYN-TUT-075,Arif Mahmud,Bangla,"Class 6, Class 9, Class 10, SSC, HSC",GEC Circle,9000,both,3.77,True,19,113,True
+SYN-TUT-076,Anika Akter,History,"SSC, HSC",Muradpur,6250,both,3.52,True,12,45,True
+SYN-TUT-077,Nusrat Uddin,Higher Math,"Class 7, HSC",Patenga,6250,both,3.66,True,7,82,True
+SYN-TUT-078,Raihan Islam,"Chemistry, History","Class 6, Class 7, Class 8, Class 9, Class 10",Halishahar,9500,offline,4.09,True,24,71,True
+SYN-TUT-079,Fahim Siddique,"English, Economics","Class 7, Class 8, Class 10, SSC",Patenga,6750,online,3.66,True,16,40,True
+SYN-TUT-080,Arif Mahmud,"ICT, Accounting","Class 6, Class 7, Class 10, SSC, HSC",Muradpur,7750,both,3.6,True,25,74,True
+SYN-TUT-081,Sadia Mahmud,Chemistry,"Class 7, Class 8, Class 9, Class 10, HSC",Muradpur,6500,both,3.89,True,22,106,True
+SYN-TUT-082,Samira Rahman,"Mathematics, ICT","Class 6, Class 7, SSC",Halishahar,8500,both,4.17,True,19,95,True
+SYN-TUT-083,Farhana Khan,"Chemistry, Accounting","Class 8, Class 9, SSC",Halishahar,4750,online,4.18,True,5,22,True
+SYN-TUT-084,Farhana Khan,Biology,"Class 6, Class 7, Class 8, SSC, HSC",Oxygen,8500,offline,4.14,True,19,111,True
+SYN-TUT-085,Arif Siddique,"English, Biology","Class 8, Class 9, Class 10, SSC, HSC",Chandgaon,6250,both,4.14,True,15,55,True
+SYN-TUT-086,Nusrat Siddique,Mathematics,"Class 6, Class 8, HSC",Agrabad,3750,both,3.55,True,2,23,True
+SYN-TUT-087,Ahsan Alam,Bangla,"Class 8, Class 9, Class 10, HSC",Khulshi,4500,online,4.14,True,5,69,True
+SYN-TUT-088,Farhana Uddin,"Accounting, General Science","SSC, HSC",Agrabad,3250,online,3.39,True,2,78,True
+SYN-TUT-089,Nusrat Khan,"ICT, Bangla","Class 8, Class 9, Class 10, SSC, HSC",Khulshi,6750,offline,4.05,True,18,32,True
+SYN-TUT-090,Nusrat Alam,Biology,"Class 6, Class 10",Muradpur,6750,offline,4.0,True,22,42,True
+SYN-TUT-091,Anika Mahmud,"English, Economics","Class 6, Class 7, Class 9, Class 10",Khulshi,3500,online,3.52,True,3,112,True
+SYN-TUT-092,Fahim Siddique,Chemistry,"Class 7, Class 9, Class 10, SSC, HSC",GEC Circle,5750,offline,4.18,True,17,68,True
+SYN-TUT-093,Sadia Rahman,Biology,"Class 8, Class 9, Class 10",Chandgaon,3750,both,4.13,True,2,55,True
+SYN-TUT-094,Mahmud Islam,General Science,"Class 8, Class 9, Class 10, SSC, HSC",Patenga,10000,both,3.96,True,25,93,True
+SYN-TUT-095,Sakib Mahmud,"General Science, Higher Math","Class 7, Class 8, Class 9, Class 10, HSC",Panchlaish,8250,online,4.38,True,25,10,True
+SYN-TUT-096,Farhana Chowdhury,"Chemistry, Accounting","Class 6, Class 10, SSC, HSC",Agrabad,6000,online,4.19,True,7,69,True
+SYN-TUT-097,Afsana Chowdhury,General Science,"Class 7, Class 8, Class 9, Class 10, HSC",Nasirabad,7250,offline,3.78,True,10,54,True
+SYN-TUT-098,Jannat Alam,"Accounting, Higher Math","Class 6, Class 7, SSC",GEC Circle,7000,online,3.71,True,4,61,True
+SYN-TUT-099,Ahsan Islam,Higher Math,"Class 7, Class 8, Class 9, SSC",Agrabad,7500,both,3.75,True,14,87,True
+SYN-TUT-100,Nusrat Rahman,English,"Class 9, SSC",GEC Circle,9000,online,4.31,True,21,22,True

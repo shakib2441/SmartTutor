@@ -1,0 +1,37 @@
+{
+  "seed": 39021,
+  "algorithm": "single-layer sigmoid logistic classifier (TensorFlow/Keras)",
+  "tutors": 100,
+  "students": 300,
+  "train_students": 240,
+  "test_students": 60,
+  "train_interactions": 24000,
+  "test_interactions": 6000,
+  "train_positive_rate": 0.4754166603088379,
+  "test_positive_rate": 0.47983333468437195,
+  "metrics": {
+    "roc_auc": 0.7370051102020521,
+    "precision_at_0_5": 0.6947697111631538,
+    "recall_at_0_5": 0.6182702327196944,
+    "ndcg_at_5": 0.8840835016134564
+  },
+  "tflite": {
+    "path": "D:\\FlutterProjects\\SmartTutor-clean\\mobile_app\\assets\\ml\\tutor_suitability.tflite",
+    "bytes": 1308,
+    "input_shape": [
+      6000,
+      9
+    ],
+    "input_shape_signature": [
+      -1,
+      9
+    ],
+    "input_dtype": "float32",
+    "output_shape": [
+      6000,
+      1
+    ],
+    "output_dtype": "float32"
+  },
+  "note": "Metrics are measured on held-out synthetic student groups and do not establish real-world recommendation accuracy."
+}

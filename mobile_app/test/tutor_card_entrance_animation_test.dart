@@ -176,7 +176,33 @@ void main() {
     inkWell.onTap!();
 
     expect(observer.pushedRoutes, hasLength(previousRouteCount + 1));
-    expect(observer.pushedRoutes.last, isA<MaterialPageRoute<void>>());
+    final route = observer.pushedRoutes.last;
+    expect(route, isA<PageRouteBuilder<void>>());
+    final pageRoute = route as PageRouteBuilder<void>;
+    expect(pageRoute.transitionDuration, isNot(Duration.zero));
+    expect(pageRoute.reverseTransitionDuration, isNot(Duration.zero));
+  });
+
+  testWidgets('screen route disables motion when reduce motion is enabled', (
+    tester,
+  ) async {
+    final tutor = mockTutors.first;
+    final observer = _RecordingNavigatorObserver();
+    await tester.pumpWidget(
+      _searchApp(disableAnimations: true, navigatorObserver: observer),
+    );
+    await _completeSearch(tester, tutorService, 0, [tutor]);
+
+    final inkWell = tester.widget<InkWell>(
+      find
+          .descendant(of: _cardFinder(tutor.id), matching: find.byType(InkWell))
+          .first,
+    );
+    inkWell.onTap!();
+
+    final route = observer.pushedRoutes.last as PageRouteBuilder<void>;
+    expect(route.transitionDuration, Duration.zero);
+    expect(route.reverseTransitionDuration, Duration.zero);
   });
 }
 

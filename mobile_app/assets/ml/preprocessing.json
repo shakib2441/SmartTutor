@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "task": "Binary synthetic student-tutor suitability probability.",
+  "feature_order": [
+    "subject_match",
+    "class_match",
+    "location_match",
+    "mode_match",
+    "fee_fit",
+    "rating_norm",
+    "availability",
+    "experience_norm",
+    "review_count_norm"
+  ],
+  "input_tensor": {
+    "shape_signature": [
+      -1,
+      9
+    ],
+    "dtype": "float32"
+  },
+  "output_tensor": {
+    "shape_signature": [
+      -1,
+      1
+    ],
+    "dtype": "float32",
+    "meaning": "Probability that the synthetic student prefers the tutor."
+  },
+  "normalization": {
+    "rating_max": 5.0,
+    "experience_years_max": 30.0,
+    "review_count_saturation": 50.0
+  },
+  "feature_rules": {
+    "text_match": "1 for exact match, 0.5 for substring match, otherwise 0.",
+    "mode_match": "1 for exact/both-compatible modes; home is offline.",
+    "fee_fit": "1 in range; linearly decays outside a supplied fee range; 0.5 if no range.",
+    "rating_norm": "clamp(rating, 0, 5) / 5.",
+    "experience_norm": "clamp(years, 0, 30) / 30.",
+    "review_count_norm": "min(log1p(count) / log1p(50), 1)."
+  },
+  "golden_example": {
+    "preferences": {
+      "subject": "Physics",
+      "classLevel": "Class 10",
+      "location": "Khulshi",
+      "mode": "online",
+      "minFee": 2500,
+      "maxFee": 5000
+    },
+    "tutor": {
+      "subject": "Physics",
+      "class_level": "Class 9, Class 10",
+      "location": "Khulshi",
+      "monthly_fee": 4000,
+      "teaching_mode": "online",
+      "rating": 4.5,
+      "is_available": true,
+      "experience_years": 10,
+      "review_count": 50
+    },
+    "expected_features": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.9,
+      1.0,
+      0.3333333333333333,
+      1.0
+    ]
+  },
+  "evaluation_note": "Metrics are measured on held-out synthetic student groups and do not establish real-world recommendation accuracy."
+}

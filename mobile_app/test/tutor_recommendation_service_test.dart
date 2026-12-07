@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_app/main.dart';
+import 'package:mobile_app/tutor_recommendation_ml.dart';
 
 void main() {
   late AuthService previousAuth;
@@ -88,6 +89,40 @@ void main() {
     expect(await service.recommendations(), isEmpty);
   });
 
+  test('reranks real API tutors with local model scores', () async {
+    final scorer = _RecordingMlScorer([0.2, 0.9]);
+    final service = ApiTutorService(
+      client: MockClient(
+        (_) async => http.Response(jsonEncode(_recommendationPayload()), 200),
+      ),
+      mlScorer: scorer,
+    );
+
+    final result = await service.recommendations();
+
+    expect(scorer.preferences?['subject'], 'Physics');
+    expect(scorer.tutors, hasLength(2));
+    expect(scorer.tutors?.first['experience_years'], 10);
+    expect(result.map((recommendation) => recommendation.tutor.id), [43, 42]);
+    expect(result.first.score, 90);
+    expect(result.last.score, 20);
+    expect(result.last.reasons, ['Weighted fallback reason']);
+  });
+
+  test('keeps weighted recommendations when local model inference fails', () async {
+    final service = ApiTutorService(
+      client: MockClient(
+        (_) async => http.Response(jsonEncode(_recommendationPayload()), 200),
+      ),
+      mlScorer: _RecordingMlScorer([], fail: true),
+    );
+
+    final result = await service.recommendations();
+
+    expect(result.map((recommendation) => recommendation.tutor.id), [42, 43]);
+    expect(result.map((recommendation) => recommendation.score), [92.5, 60]);
+  });
+
   test('surfaces authentication and malformed response failures', () async {
     final unauthorized = ApiTutorService(
       client: MockClient(
@@ -157,6 +192,74 @@ void main() {
     expect(find.byType(TutorCard), findsOneWidget);
     expect(find.text('Tutor Example'), findsOneWidget);
   });
+}
+
+Map<String, dynamic> _recommendationPayload() => {
+  'success': true,
+  'preferences': {
+    'subject': 'Physics',
+    'classLevel': 'Class 10',
+    'location': 'Khulshi',
+    'mode': 'online',
+    'minFee': null,
+    'maxFee': 4000,
+  },
+  'recommendations': [
+    {
+      'score': 92.5,
+      'reasons': ['Weighted fallback reason'],
+      'tutor': {
+        'id': 42,
+        'name': 'Tutor Example',
+        'subject': 'Physics',
+        'class_level': 'Class 10',
+        'location': 'Khulshi',
+        'monthly_fee': 3500,
+        'rating': 4.8,
+        'review_count': 12,
+        'is_available': true,
+        'teaching_mode': 'online',
+        'experience_years': 10,
+      },
+    },
+    {
+      'score': 60,
+      'reasons': ['Another weighted reason'],
+      'tutor': {
+        'id': 43,
+        'name': 'Tutor Second',
+        'subject': 'Mathematics',
+        'class_level': 'Class 9',
+        'location': 'Agrabad',
+        'monthly_fee': 5000,
+        'rating': 4.5,
+        'review_count': 5,
+        'is_available': true,
+        'teaching_mode': 'offline',
+        'experience_years': 6,
+      },
+    },
+  ],
+};
+
+class _RecordingMlScorer implements TutorMlScorer {
+  _RecordingMlScorer(this.scores, {this.fail = false});
+
+  final List<double> scores;
+  final bool fail;
+  Map<String, dynamic>? preferences;
+  List<Map<String, dynamic>>? tutors;
+
+  @override
+  Future<List<double>> score(
+    Map<String, dynamic> preferences,
+    List<Map<String, dynamic>> tutors,
+  ) async {
+    this.preferences = preferences;
+    this.tutors = tutors;
+    if (fail) throw StateError('model unavailable');
+    return scores;
+  }
 }
 
 class _RecommendationService extends MockTutorService {

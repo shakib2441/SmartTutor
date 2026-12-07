@@ -22,6 +22,8 @@ import 'models/tutor_comment.dart';
 import 'screens/notifications_screen.dart';
 import 'services/notification_service.dart';
 import 'services/tutor_realtime_service.dart';
+import 'tutor_recommendation_ml.dart';
+import 'widgets/animated_button_interaction.dart';
 
 export 'models/tutor_comment.dart';
 
@@ -89,6 +91,39 @@ ThemeData buildTheme() {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     ),
+  );
+}
+
+PageRouteBuilder<T> smoothPageRoute<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+}) {
+  final reduceMotion = MediaQuery.of(context).disableAnimations;
+  final transitionDuration = reduceMotion
+      ? Duration.zero
+      : const Duration(milliseconds: 260);
+
+  return PageRouteBuilder<T>(
+    transitionDuration: transitionDuration,
+    reverseTransitionDuration: transitionDuration,
+    pageBuilder: (routeContext, _, _) => builder(routeContext),
+    transitionsBuilder: (_, animation, _, child) {
+      if (reduceMotion) return child;
+      final curvedAnimation = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      final slideAnimation = Tween<Offset>(
+        begin: const Offset(0.035, 0),
+        end: Offset.zero,
+      ).animate(curvedAnimation);
+
+      return FadeTransition(
+        opacity: curvedAnimation,
+        child: SlideTransition(position: slideAnimation, child: child),
+      );
+    },
   );
 }
 
@@ -1576,6 +1611,9 @@ class RestAuthService implements AuthService {
   }
 
   ServiceException _firebasePhoneError(FirebaseAuthException error) {
+    debugPrint(
+      'Firebase phone auth error: code=${error.code}, message=${error.message}, projectId=${Firebase.app().options.projectId}',
+    );
     final message = switch (error.code) {
       'invalid-phone-number' =>
         'Firebase rejected this phone number. Check the number and try again.',
@@ -2329,9 +2367,12 @@ class RestProfileService implements ProfileService {
 /// All failures are reported as [ServiceException] with a message that is
 /// safe to show to the user.
 class ApiTutorService implements TutorService {
-  ApiTutorService({http.Client? client}) : _client = client ?? http.Client();
+  ApiTutorService({http.Client? client, TutorMlScorer? mlScorer})
+    : _client = client ?? http.Client(),
+      _mlScorer = mlScorer ?? TfliteTutorMlScorer();
 
   final http.Client _client;
+  final TutorMlScorer _mlScorer;
 
   /// Fetch a bounded set for the top-rated section.
   static const _topRatedPool = 20;
@@ -2423,7 +2464,59 @@ class ApiTutorService implements TutorService {
         );
       }
     }
-    return recommendations;
+    final preferences = body['preferences'];
+    if (recommendations.isEmpty || preferences is! Map<String, dynamic>) {
+      return recommendations;
+    }
+    try {
+      final predictions = await _mlScorer.score(
+        preferences,
+        recommendations.map((recommendation) {
+          final tutor = recommendation.tutor;
+          return <String, dynamic>{
+            'subject': tutor.subjects.join(', '),
+            'class_level': tutor.classLevel,
+            'location': tutor.area,
+            'monthly_fee': tutor.monthlyFee,
+            'teaching_mode': tutor.mode,
+            'rating': tutor.rating,
+            'is_available': tutor.isAvailable,
+            'experience_years': tutor.experienceYears,
+            'review_count': tutor.reviewCount,
+          };
+        }).toList(growable: false),
+      );
+      if (predictions.length != recommendations.length ||
+          predictions.any((score) => !score.isFinite || score < 0 || score > 1)) {
+        throw const FormatException('Invalid tutor model score batch.');
+      }
+      final ranked = [
+        for (var index = 0; index < recommendations.length; index++)
+          TutorRecommendation(
+            tutor: recommendations[index].tutor,
+            score: predictions[index] * 100,
+            reasons: recommendations[index].reasons,
+          ),
+      ];
+      ranked.sort((a, b) {
+        final scoreOrder = b.score.compareTo(a.score);
+        if (scoreOrder != 0) return scoreOrder;
+        final ratingOrder = b.tutor.rating.compareTo(a.tutor.rating);
+        if (ratingOrder != 0) return ratingOrder;
+        final reviewOrder = (b.tutor.reviewCount ?? 0).compareTo(
+          a.tutor.reviewCount ?? 0,
+        );
+        if (reviewOrder != 0) return reviewOrder;
+        return a.tutor.id.compareTo(b.tutor.id);
+      });
+      return ranked;
+    } catch (error, stackTrace) {
+      debugPrint(
+        'Local tutor recommendation inference failed; using weighted scores: $error',
+      );
+      debugPrintStack(stackTrace: stackTrace);
+      return recommendations;
+    }
   }
 
   @override
@@ -3056,7 +3149,9 @@ class Services {
   Services._();
 
   static AuthService auth = RestAuthService();
-  static TutorService tutors = ApiTutorService();
+  static TutorService tutors = ApiTutorService(
+    mlScorer: TfliteTutorMlScorer(),
+  );
   static BookingService bookings = RestBookingService();
   static ChatService chat = RestChatService();
   static ProfileService profile = RestProfileService();
@@ -3602,7 +3697,10 @@ class TutorCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         onTap: () => Navigator.push(
           context,
-          MaterialPageRoute<void>(builder: (_) => TutorProfileScreen(t)),
+          smoothPageRoute<void>(
+            context,
+            builder: (_) => TutorProfileScreen(t),
+          ),
         ),
         child: Ink(
           padding: const EdgeInsets.all(14),
@@ -4628,23 +4726,29 @@ class _ReactButton extends StatelessWidget {
     button: true,
     selected: active,
     label: '$label, $count',
-    child: InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        child: Row(
-          children: [
-            Icon(active ? on : off, size: 20, color: active ? C.sea : C.muted),
-            const SizedBox(width: 4),
-            Text(
-              '$count',
-              style: TextStyle(
+    child: AnimatedButtonInteraction(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Row(
+            children: [
+              Icon(
+                active ? on : off,
+                size: 20,
                 color: active ? C.sea : C.muted,
-                fontWeight: FontWeight.w600,
               ),
-            ),
-          ],
+              const SizedBox(width: 4),
+              Text(
+                '$count',
+                style: TextStyle(
+                  color: active ? C.sea : C.muted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -4695,7 +4799,7 @@ class _SplashScreenState extends State<SplashScreen>
 
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute<void>(builder: (_) => destination),
+        smoothPageRoute<void>(context, builder: (_) => destination),
       );
     });
   }
@@ -4790,7 +4894,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute<void>(builder: (_) => const MainShell()),
+        smoothPageRoute<void>(context, builder: (_) => const MainShell()),
       );
     } on ServiceException catch (e) {
       if (!mounted) return;
@@ -4901,18 +5005,21 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  FilledButton(
-                    onPressed: _loading ? null : _submit,
-                    child: _loading
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text('Log in'),
+                  AnimatedButtonInteraction(
+                    enabled: !_loading,
+                    child: FilledButton(
+                      onPressed: _loading ? null : _submit,
+                      child: _loading
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Log in'),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   Wrap(
@@ -4928,7 +5035,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             ? null
                             : () => Navigator.push(
                                 context,
-                                MaterialPageRoute<void>(
+                                smoothPageRoute<void>(
+                                  context,
                                   builder: (_) => const RegisterScreen(),
                                 ),
                               ),
@@ -5772,18 +5880,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         : null,
                   ),
                   const SizedBox(height: 14),
-                  FilledButton(
-                    onPressed: busy ? null : _submit,
-                    child: busy
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text('Create account'),
+                  AnimatedButtonInteraction(
+                    enabled: !busy,
+                    child: FilledButton(
+                      onPressed: busy ? null : _submit,
+                      child: busy
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Create account'),
+                    ),
                   ),
                 ],
               ),
@@ -6052,9 +6163,11 @@ class _FilterSheetState extends State<_FilterSheet> {
               ),
             ),
             const SizedBox(height: 8),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, d),
-              child: const Text('Show results'),
+            AnimatedButtonInteraction(
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context, d),
+                child: const Text('Show results'),
+              ),
             ),
           ],
         ),
@@ -6665,20 +6778,23 @@ class _BookingSheetState extends State<_BookingSheet> {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(_error!, style: const TextStyle(color: C.danger)),
                 ),
-              FilledButton(
-                onPressed: (!ready || _busy) ? null : _confirm,
-                child: _busy
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Colors.white,
+              AnimatedButtonInteraction(
+                enabled: ready && !_busy,
+                child: FilledButton(
+                  onPressed: (!ready || _busy) ? null : _confirm,
+                  child: _busy
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          'Send booking request · ${formatTaka(widget.tutor.monthlyFee)}/month',
                         ),
-                      )
-                    : Text(
-                        'Send booking request · ${formatTaka(widget.tutor.monthlyFee)}/month',
-                      ),
+                ),
               ),
             ],
           ),
@@ -7068,14 +7184,17 @@ class _TutorProfileScreenState extends State<TutorProfileScreen> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-          child: FilledButton(
-            onPressed: t.isAvailable && !t.isSample ? () => _book() : null,
-            child: Text(
-              t.isSample
-                  ? 'Booking unavailable for preview profile'
-                  : t.isAvailable
-                  ? 'Book a session · ${formatTaka(t.monthlyFee)}/month'
-                  : 'Currently not available',
+          child: AnimatedButtonInteraction(
+            enabled: t.isAvailable && !t.isSample,
+            child: FilledButton(
+              onPressed: t.isAvailable && !t.isSample ? () => _book() : null,
+              child: Text(
+                t.isSample
+                    ? 'Booking unavailable for preview profile'
+                    : t.isAvailable
+                    ? 'Book a session · ${formatTaka(t.monthlyFee)}/month'
+                    : 'Currently not available',
+              ),
             ),
           ),
         ),
@@ -7601,7 +7720,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 ? null
                 : () => Navigator.push(
                     context,
-                    MaterialPageRoute<void>(
+                    smoothPageRoute<void>(
+                      context,
                       builder: (_) => TutorProfileScreen(b.tutor),
                     ),
                   ),
@@ -8464,18 +8584,21 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     ),
                   ],
                   const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: _saving ? null : _save,
-                    child: _saving
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text('Save changes'),
+                  AnimatedButtonInteraction(
+                    enabled: !_saving,
+                    child: FilledButton(
+                      onPressed: _saving ? null : _save,
+                      child: _saving
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Save changes'),
+                    ),
                   ),
                 ],
               ),
@@ -8672,7 +8795,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (profile == null) return;
     final saved = await Navigator.push<bool>(
       context,
-      MaterialPageRoute<bool>(
+      smoothPageRoute<bool>(
+        context,
         builder: (_) => EditProfileScreen(
           profile,
           tutorProfile: _tutorProfile,
@@ -8718,7 +8842,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!mounted) return;
     Navigator.pushAndRemoveUntil(
       context,
-      MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
+      smoothPageRoute<void>(context, builder: (_) => const LoginScreen()),
       (_) => false,
     );
   }
@@ -8895,7 +9019,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     'Set my tutor location',
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute<void>(
+                      smoothPageRoute<void>(
+                        context,
                         builder: (_) => const TutorLocationPickerScreen(),
                       ),
                     ),
@@ -8921,7 +9046,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   'Settings',
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute<void>(
+                    smoothPageRoute<void>(
+                      context,
                       builder: (_) => const SettingsScreen(),
                     ),
                   ),
@@ -9130,14 +9256,16 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
                           const SizedBox(height: 14),
-                          FilledButton(
-                            onPressed: () => widget.onOpenSearch(),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: C.marigold,
-                              foregroundColor: C.harbor,
-                              minimumSize: const Size(150, 44),
+                          AnimatedButtonInteraction(
+                            child: FilledButton(
+                              onPressed: () => widget.onOpenSearch(),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: C.marigold,
+                                foregroundColor: C.harbor,
+                                minimumSize: const Size(150, 44),
+                              ),
+                              child: const Text('Find my tutor'),
                             ),
-                            child: const Text('Find my tutor'),
                           ),
                         ],
                       ),
@@ -9354,7 +9482,8 @@ class _MainShellState extends State<MainShell> {
 
   void _openNotifications() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      smoothPageRoute<void>(
+        context,
         builder: (_) => NotificationsScreen(
           service: _notificationService,
           unreadCount: _unreadNotificationCount,

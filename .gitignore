@@ -47,3 +47,7 @@ mobile_app/main_backup_before_demo_cleanup.txt
 *.backup
 *.sql.gz
 /database-dumps/
+
+# Python cache
+__pycache__/
+*.py[cod]
