@@ -268,6 +268,7 @@ Future<void> _fillRegistrationFields(WidgetTester tester) async {
 
 class _TestAuthService extends MockAuthService {
   final List<String> checkedUsernames = [];
+  String? _verifiedPhone;
   Future<bool> Function(String username) checkUsername = (_) async => true;
   int registerCalls = 0;
   ServiceException? registerFailure;
@@ -283,7 +284,18 @@ class _TestAuthService extends MockAuthService {
     required OtpChannel channel,
     required String target,
     required String code,
-  }) async => true;
+  }) async {
+    if (channel == OtpChannel.phone) {
+      _verifiedPhone = Validators.phoneE164(target);
+    }
+    return true;
+  }
+
+  @override
+  Future<String?> phoneVerificationIdToken({required String target}) async {
+    if (Validators.phoneE164(target) != _verifiedPhone) return null;
+    return 'mock-firebase-phone-id-token';
+  }
 
   @override
   Future<bool> isUsernameAvailable(String username) {

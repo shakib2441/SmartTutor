@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -36,3 +37,76 @@ jobs:
 
       - name: Validate Docker Compose configuration
         run: docker compose --env-file .env.docker.example config --quiet
+
+  flutter-tests:
+    name: Flutter analysis and tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.7'
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+        working-directory: mobile_app
+
+      - name: Analyze Flutter code
+        # Existing informational lints are non-fatal; analyzer warnings/errors still fail CI.
+        run: flutter analyze --no-fatal-infos
+        working-directory: mobile_app
+
+      - name: Run Flutter tests
+        run: flutter test
+        working-directory: mobile_app
+
+  android-apk:
+    name: Build Android release APK
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.7'
+
+      - name: Restore Android Firebase configuration
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::Set the FIREBASE_ANDROID_GOOGLE_SERVICES_JSON GitHub Actions secret to the contents of mobile_app/android/app/google-services.json."
+            exit 1
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON" > mobile_app/android/app/google-services.json
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+        working-directory: mobile_app
+
+      - name: Build release APK
+        run: flutter build apk --release
+        working-directory: mobile_app
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartTutor-Android-APK
+          path: mobile_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 7

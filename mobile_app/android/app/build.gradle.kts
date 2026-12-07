@@ -48,3 +48,37 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// Flutter generates dev plugins in the main registrant, but excludes them from release classpaths.
+val integrationTestRegistration = Regex(
+    """(?m)^[ \t]*try \{\r?\n[ \t]*flutterEngine\.getPlugins\(\)\.add\(new dev\.flutter\.plugins\.integration_test\.IntegrationTestPlugin\(\)\);\r?\n[ \t]*\} catch \(Exception e\) \{\r?\n[ \t]*Log\.e\(TAG, "Error registering plugin integration_test, dev\.flutter\.plugins\.integration_test\.IntegrationTestPlugin", e\);\r?\n[ \t]*\}\r?\n?"""
+)
+
+tasks.configureEach {
+    if (name == "compileReleaseJavaWithJavac") {
+        doFirst {
+            val registrant = project.file(
+                "src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java"
+            )
+            if (!registrant.isFile) {
+                throw org.gradle.api.GradleException(
+                    "Generated Android plugin registrant is missing: ${registrant.path}"
+                )
+            }
+
+            val source = registrant.readText()
+            val releaseSource = integrationTestRegistration.replace(source, "")
+            if (
+                releaseSource == source &&
+                source.contains("dev.flutter.plugins.integration_test.IntegrationTestPlugin")
+            ) {
+                throw org.gradle.api.GradleException(
+                    "Could not exclude the dev-only integration_test registration from the release build."
+                )
+            }
+            if (releaseSource != source) {
+                registrant.writeText(releaseSource)
+            }
+        }
+    }
+}
