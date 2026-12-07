@@ -25,13 +25,31 @@ const { attachRealtimeHandlers } = require('./realtime');
 const { createTutorCommentPostHandler } = require('./tutor-comments');
 const { createCommentReactionHandler } = require('./comment-reactions');
 const { createTutorGraphqlHandler } = require('./graphql-api');
+const { createCloudinaryProfileImageStorage } = require('./cloudinary-profile-image-storage');
 const { createTutorProfileImageStorage } = require('./tutor-profile-image-storage');
 const { createTutorProfileImageHandlers } = require('./tutor-profile-images');
 const { createBookingHandlers } = require('./bookings');
 const { createTutorProfileHandler } = require('./tutor-profiles');
 const { createNotificationHandlers } = require('./notifications');
 const { createTutorSearchHandler } = require('./tutor-search');
+const { createTutorRecommendationsHandler } = require('./tutor-recommendations');
 const { createTutorAssistantHandler } = require('./tutor-assistant');
+const {
+    createRegistrationOtpHandlers,
+    createTwilioSmsSender,
+    EmailConfigurationError,
+    normalizePhone,
+} = require('./registration-otp');
+const {
+    RegistrationVerificationError,
+    registerWithVerifiedOtps,
+} = require('./registration-account');
+const {
+    createUsernameAvailabilityHandler,
+    isValidUsername,
+    normalizeUsername,
+    registrationConflictMessage,
+} = require('./auth-username');
 
 app.use(express.json());
 app.post('/graphql', createTutorGraphqlHandler(pool));
@@ -49,25 +67,38 @@ app.patch('/api/notifications/:id/read', requireAuth, notificationHandlers.markR
 app.patch('/api/notifications/read-all', requireAuth, notificationHandlers.markAllRead);
 
 const tutorProfileImageStorage = createTutorProfileImageStorage();
+const cloudinaryProfileImageStorage = createCloudinaryProfileImageStorage();
 const tutorProfileImageHandlers = createTutorProfileImageHandlers(
     pool,
+    cloudinaryProfileImageStorage,
     tutorProfileImageStorage
 );
 
 app.post(
     '/api/tutors/me/profile-image',
     requireAuth,
-    tutorProfileImageHandlers.uploadMiddleware,
-    tutorProfileImageHandlers.uploadImage
+    tutorProfileImageHandlers.uploadMiddlewareForRole('tutor'),
+    tutorProfileImageHandlers.uploadImageForRole('tutor')
 );
 app.delete(
     '/api/tutors/me/profile-image',
     requireAuth,
-    tutorProfileImageHandlers.deleteImage
+    tutorProfileImageHandlers.deleteImageForRole('tutor')
+);
+app.post(
+    '/api/students/me/profile-image',
+    requireAuth,
+    tutorProfileImageHandlers.uploadMiddlewareForRole('student'),
+    tutorProfileImageHandlers.uploadImageForRole('student')
+);
+app.delete(
+    '/api/students/me/profile-image',
+    requireAuth,
+    tutorProfileImageHandlers.deleteImageForRole('student')
 );
 app.get(
     '/api/tutor-profile-images/:key',
-    tutorProfileImageHandlers.getImage
+    tutorProfileImageHandlers.getLegacyImage
 );
 
 
@@ -104,6 +135,11 @@ app.get('/api/health', async (req, res) => {
 
 
 app.get('/api/tutors', createTutorSearchHandler(pool));
+app.get(
+    '/api/tutors/recommendations',
+    requireAuth,
+    createTutorRecommendationsHandler(pool)
+);
 app.post('/api/assistant/chat', requireAuth, createTutorAssistantHandler(pool));
 
 
@@ -142,6 +178,7 @@ app.get('/api/tutors/me', requireAuth, async (req, res) => {
                 experience_years,
                 intro_video_url,
                 profile_image_key,
+                profile_image_url,
                 latitude,
                 longitude,
                 (
@@ -645,199 +682,46 @@ function normalizeEmailOtpHash(email, code) {
         .digest('hex');
 }
 
-// Request a registration email OTP
-app.post('/api/auth/request-email-otp', async (req, res) => {
-    try {
-        const email = typeof req.body.email === 'string'
-            ? req.body.email.trim().toLowerCase()
-            : '';
-
+const registrationOtpHandlers = createRegistrationOtpHandlers({
+    pool,
+    secret: process.env.JWT_SECRET,
+    emailHash: normalizeEmailOtpHash,
+    sendEmail: ({ to, code, subject }) => {
         if (
-            email.length > 255 ||
-            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+            !process.env.SMTP_HOST ||
+            !process.env.SMTP_USER ||
+            !process.env.SMTP_PASS
         ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Please provide a valid email address.',
-            });
-        }
-
-        // Basic per-email rate limits: 1 request/minute, 5/hour.
-        const recent = await pool.query(
-            `SELECT
-                COUNT(*) FILTER (
-                    WHERE created_at > NOW() - INTERVAL '1 hour'
-                )::int AS hourly_count,
-                MAX(created_at) AS last_sent
-             FROM email_otp_codes
-             WHERE LOWER(email) = LOWER($1)
-               AND created_at > NOW() - INTERVAL '1 hour'`,
-            [email]
-        );
-
-        const stats = recent.rows[0];
-
-        if (
-            stats.hourly_count >= 5 ||
-            (stats.last_sent &&
-                Date.now() - new Date(stats.last_sent).getTime() < 60000)
-        ) {
-            return res.status(429).json({
-                success: false,
-                message: 'Please wait before requesting another code.',
-            });
-        }
-
-        // Do not issue registration OTPs to existing accounts.
-        const existing = await pool.query(
-            'SELECT 1 FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1',
-            [email]
-        );
-
-        if (existing.rows.length > 0) {
-            return res.status(409).json({
-                success: false,
-                message: 'This email is already registered.',
-            });
-        }
-
-        const code = String(crypto.randomInt(0, 1000000))
-            .padStart(6, '0');
-
-        const codeHash = normalizeEmailOtpHash(email, code);
-
-        // Invalidate older codes before creating a fresh one.
-        await pool.query(
-            `DELETE FROM email_otp_codes
-             WHERE LOWER(email) = LOWER($1)`,
-            [email]
-        );
-
-        await pool.query(
-            `INSERT INTO email_otp_codes
-                (email, code_hash, expires_at, attempts)
-             VALUES ($1, $2, NOW() + INTERVAL '5 minutes', 0)`,
-            [email, codeHash]
-        );
-
-        try {
-            await emailOtpTransporter.sendMail({
-                from: process.env.SMTP_USER,
-                to: email,
-                subject: 'SmartTutor email verification code',
-                text: `Your SmartTutor verification code is ${code}. It expires in 5 minutes. Do not share this code with anyone.`,
-            });
-        } catch (mailError) {
-            // Do not leave a usable code when sending fails.
-            await pool.query(
-                `DELETE FROM email_otp_codes
-                 WHERE LOWER(email) = LOWER($1)
-                   AND code_hash = $2`,
-                [email, codeHash]
+            throw new EmailConfigurationError(
+                'Email provider is not configured.'
             );
-            throw mailError;
         }
-
-        return res.json({
-            success: true,
-            message: 'If the email can be used, a verification code has been sent.',
+        return emailOtpTransporter.sendMail({
+            from: process.env.SMTP_USER,
+            to,
+            subject,
+            text: `Your SmartTutor verification code is ${code}. It expires in 5 minutes. Do not share this code with anyone.`,
         });
-    } catch (error) {
-        console.error('Email OTP request failed:', error.message);
-        return res.status(500).json({
-            success: false,
-            message: 'Could not send the verification code.',
-        });
-    }
+    },
+    sendSms: createTwilioSmsSender(),
 });
 
-// Verify registration email OTP
-app.post('/api/auth/verify-email-otp', async (req, res) => {
-    try {
-        const email = typeof req.body.email === 'string'
-            ? req.body.email.trim().toLowerCase()
-            : '';
-        const code = typeof req.body.code === 'string'
-            ? req.body.code.trim()
-            : '';
-
-        if (
-            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-            !/^\d{6}$/.test(code)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'A valid email and 6-digit code are required.',
-            });
-        }
-
-        const result = await pool.query(
-            `SELECT id, code_hash, attempts
-             FROM email_otp_codes
-             WHERE LOWER(email) = LOWER($1)
-               AND expires_at > NOW()
-               AND consumed_at IS NULL
-               AND verified_at IS NULL
-               AND attempts < 5
-             ORDER BY created_at DESC
-             LIMIT 1`,
-            [email]
-        );
-
-        if (result.rows.length === 0) {
-            return res.status(400).json({
-                success: false,
-                message: 'The code is invalid, expired, or has reached its attempt limit.',
-            });
-        }
-
-        const otpRow = result.rows[0];
-        const submittedHash = normalizeEmailOtpHash(email, code);
-
-        const expected = Buffer.from(otpRow.code_hash, 'hex');
-        const submitted = Buffer.from(submittedHash, 'hex');
-
-        const matches =
-            expected.length === submitted.length &&
-            crypto.timingSafeEqual(expected, submitted);
-
-        if (!matches) {
-            await pool.query(
-                `UPDATE email_otp_codes
-                 SET attempts = attempts + 1
-                 WHERE id = $1
-                   AND verified_at IS NULL
-                   AND consumed_at IS NULL`,
-                [otpRow.id]
-            );
-
-            return res.status(400).json({
-                success: false,
-                message: 'Incorrect verification code.',
-            });
-        }
-
-        await pool.query(
-            `UPDATE email_otp_codes
-             SET verified_at = NOW()
-             WHERE id = $1
-               AND verified_at IS NULL
-               AND consumed_at IS NULL`,
-            [otpRow.id]
-        );
-
-        return res.json({
-            success: true,
-            message: 'Email verified. You can now complete registration.',
-        });
-    } catch (error) {
-        console.error('Email OTP verification failed:', error.message);
-        return res.status(500).json({
-            success: false,
-            message: 'Could not verify the code.',
-        });
-    }
-});
+app.post(
+    '/api/auth/request-email-otp',
+    registrationOtpHandlers.requestEmail
+);
+app.post(
+    '/api/auth/verify-email-otp',
+    registrationOtpHandlers.verifyEmail
+);
+app.post(
+    '/api/auth/request-phone-otp',
+    registrationOtpHandlers.requestPhone
+);
+app.post(
+    '/api/auth/verify-phone-otp',
+    registrationOtpHandlers.verifyPhone
+);
 
 
 /* =========================
@@ -1218,9 +1102,9 @@ app.post('/api/auth/register', async (req, res) => {
         }
 
         const name = full_name.trim();
-        const normalizedUsername = username.trim();
+        const normalizedUsername = normalizeUsername(username);
         const normalizedEmail = email.trim().toLowerCase();
-        const normalizedPhone = phone.trim();
+        const phoneNumber = normalizePhone(phone);
         const normalizedArea = area.trim();
 
         if (name.length < 2 || name.length > 100) {
@@ -1230,14 +1114,11 @@ app.post('/api/auth/register', async (req, res) => {
             });
         }
 
-        if (
-            normalizedUsername.length < 4 ||
-            normalizedUsername.length > 50 ||
-            !/^[a-zA-Z0-9_]+$/.test(normalizedUsername)
-        ) {
+        if (!isValidUsername(normalizedUsername)) {
             return res.status(400).json({
                 success: false,
-                message: 'Username must be 4-50 characters using letters, numbers or underscores',
+                message:
+                    'Username must be 4-20 characters, start with a letter, and use only letters, numbers or underscores',
             });
         }
 
@@ -1251,7 +1132,7 @@ app.post('/api/auth/register', async (req, res) => {
             });
         }
 
-        if (!/^\+?[0-9]{10,15}$/.test(normalizedPhone)) {
+        if (!phoneNumber) {
             return res.status(400).json({
                 success: false,
                 message: 'Please provide a valid phone number',
@@ -1280,60 +1161,20 @@ app.post('/api/auth/register', async (req, res) => {
         }
 
 
-        const verifiedOtp = await pool.query(
-            `SELECT id
-     FROM email_otp_codes
-     WHERE LOWER(email) = LOWER($1)
-       AND verified_at IS NOT NULL
-       AND consumed_at IS NULL
-       AND expires_at > NOW()
-       AND attempts < 5
-     ORDER BY verified_at DESC
-     LIMIT 1`,
-            [normalizedEmail]
-        );
-
-        if (verifiedOtp.rows.length === 0) {
-            return res.status(403).json({
-                success: false,
-                message: 'Please verify your email before registering.',
-            });
-        }
-
-
         const passwordHash = await bcrypt.hash(password, 12);
-
-        const result = await pool.query(
-
-            `INSERT INTO users
-    (full_name, username, email, phone, password_hash,
-     role, area, grade, teaching_mode, email_verified)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)
- RETURNING id, full_name, username, email, phone,
-           role, area, grade, teaching_mode, email_verified, created_at`,
-
-            [
-                name,
-                normalizedUsername,
-                normalizedEmail,
-                normalizedPhone,
-                passwordHash,
-                role,
-                normalizedArea,
-                typeof grade === 'string' ? grade : null,
+        const user = await registerWithVerifiedOtps(pool, {
+            fullName: name,
+            username: normalizedUsername,
+            email: normalizedEmail,
+            phone: phoneNumber.local,
+            phoneE164: phoneNumber.e164,
+            passwordHash,
+            role,
+            area: normalizedArea,
+            grade: typeof grade === 'string' ? grade : null,
+            teachingMode:
                 typeof teachingMode === 'string' ? teachingMode : null,
-            ]
-        );
-
-        const user = result.rows[0];
-        await pool.query(
-            `UPDATE email_otp_codes
-     SET consumed_at = NOW()
-     WHERE id = $1
-       AND verified_at IS NOT NULL
-       AND consumed_at IS NULL`,
-            [verifiedOtp.rows[0].id]
-        );
+        });
 
         const token = jwt.sign(
             { role: user.role },
@@ -1353,10 +1194,19 @@ app.post('/api/auth/register', async (req, res) => {
             token,
         });
     } catch (error) {
-        if (error.code === '23505') {
+        if (error instanceof RegistrationVerificationError) {
+            return res.status(403).json({
+                success: false,
+                message:
+                    'Email and phone verification are required or have expired. Request new codes and verify both again.',
+            });
+        }
+
+        const conflictMessage = registrationConflictMessage(error);
+        if (conflictMessage) {
             return res.status(409).json({
                 success: false,
-                message: 'Email, username or phone number already exists',
+                message: conflictMessage,
             });
         }
 
@@ -1370,50 +1220,10 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 
-// Check whether a username is available
-app.get('/api/auth/check-username', async (req, res) => {
-    try {
-        const username =
-            typeof req.query.username === 'string'
-                ? req.query.username.trim()
-                : '';
-
-        if (
-            username.length < 4 ||
-            username.length > 50 ||
-            !/^[a-zA-Z0-9_]+$/.test(username)
-        ) {
-            return res.status(400).json({
-                success: false,
-                available: false,
-                message:
-                    'Username must be 4-50 characters using letters, numbers or underscores',
-            });
-        }
-
-        const result = await pool.query(
-            `SELECT EXISTS (
-                SELECT 1
-                FROM users
-                WHERE LOWER(username) = LOWER($1)
-            ) AS taken`,
-            [username]
-        );
-
-        return res.json({
-            success: true,
-            available: !result.rows[0].taken,
-        });
-    } catch (error) {
-        console.error('Username availability check failed:', error.message);
-
-        return res.status(500).json({
-            success: false,
-            available: false,
-            message: 'Unable to check username right now.',
-        });
-    }
-});
+app.get(
+    '/api/auth/check-username',
+    createUsernameAvailabilityHandler(pool)
+);
 
 
 
@@ -1446,7 +1256,8 @@ app.post('/api/auth/login', async (req, res) => {
 
         const result = await pool.query(
             `SELECT id, full_name, username, email, phone,
-                    password_hash, role, area, grade, teaching_mode
+                    password_hash, role, area, grade, teaching_mode,
+                    email_verified, phone_verified, verification_required
              FROM users
              WHERE LOWER(email) = $1
                 OR LOWER(username) = $1
@@ -1472,6 +1283,16 @@ app.post('/api/auth/login', async (req, res) => {
             return res.status(401).json({
                 success: false,
                 message: 'Invalid email/username or password',
+            });
+        }
+
+        if (
+            user.verification_required &&
+            (!user.email_verified || !user.phone_verified)
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: 'Verify your email and phone before signing in.',
             });
         }
 
@@ -1524,7 +1345,8 @@ app.get('/api/auth/me', requireAuth, async (req, res) => {
     try {
         const result = await pool.query(
             `SELECT id, full_name, username, email, phone,
-                    role, area, grade, teaching_mode, created_at
+                    role, area, grade, teaching_mode,
+                    profile_image_key, profile_image_url, created_at
              FROM users
              WHERE id = $1
              LIMIT 1`,
@@ -1648,7 +1470,8 @@ app.put('/api/auth/me', requireAuth, async (req, res) => {
              SET ${updates.join(', ')}
              WHERE id = $${values.length}
              RETURNING id, full_name, username, email, phone,
-                       role, area, grade, teaching_mode, created_at`,
+                       role, area, grade, teaching_mode,
+                       profile_image_key, profile_image_url, created_at`,
             values
         );
 

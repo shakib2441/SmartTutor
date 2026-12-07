@@ -108,6 +108,7 @@ class Tutor {
   final bool isAvailable;
   final String? classLevel;
   final String? profileImageKey;
+  final String? cloudProfileImageUrl;
 
   // ── Not provided by the API ──
   final String? mode, education, bio, introVideoUrl;
@@ -132,6 +133,7 @@ class Tutor {
     this.isAvailable = true,
     this.classLevel,
     this.profileImageKey,
+    this.cloudProfileImageUrl,
     this.mode,
     this.education,
     this.bio,
@@ -168,6 +170,7 @@ class Tutor {
       isAvailable: _asBool(json['is_available']),
       classLevel: _asText(json['class_level']),
       profileImageKey: _asText(json['profile_image_key']),
+      cloudProfileImageUrl: _asText(json['profile_image_url']),
       mode: _asText(json['teaching_mode']),
       education: _asText(json['education']),
       introVideoUrl: _asText(json['intro_video_url']),
@@ -177,7 +180,20 @@ class Tutor {
     );
   }
 
-  String? get profileImageUrl => tutorProfileImageUrl(profileImageKey);
+  String? get profileImageUrl =>
+      cloudProfileImageUrl ?? tutorProfileImageUrl(profileImageKey);
+}
+
+class TutorRecommendation {
+  final Tutor tutor;
+  final double score;
+  final List<String> reasons;
+
+  const TutorRecommendation({
+    required this.tutor,
+    required this.score,
+    required this.reasons,
+  });
 }
 
 String? tutorProfileImageUrl(String? key) {
@@ -191,8 +207,13 @@ String? tutorProfileImageUrl(String? key) {
 class TutorProfileImage {
   final String key;
   final String url;
+  final bool cleanupWarning;
 
-  const TutorProfileImage({required this.key, required this.url});
+  const TutorProfileImage({
+    required this.key,
+    required this.url,
+    this.cleanupWarning = false,
+  });
 
   factory TutorProfileImage.fromJson(Map<String, dynamic> json) {
     final key = _asText(json['profile_image_key']);
@@ -209,7 +230,11 @@ class TutorProfileImage {
       if (!['http', 'https'].contains(parsedUrl.scheme)) {
         throw const FormatException('Profile image URL is invalid.');
       }
-      return TutorProfileImage(key: key, url: parsedUrl.toString());
+      return TutorProfileImage(
+        key: key,
+        url: parsedUrl.toString(),
+        cleanupWarning: json['cleanup_warning'] == true,
+      );
     }
     if (parsedUrl.hasAuthority || parsedUrl.path.isEmpty) {
       throw const FormatException('Profile image URL is invalid.');
@@ -218,7 +243,11 @@ class TutorProfileImage {
     final path = parsedUrl.path.startsWith('/')
         ? parsedUrl.path
         : '/${parsedUrl.path}';
-    return TutorProfileImage(key: key, url: ApiConfig.uri(path).toString());
+    return TutorProfileImage(
+      key: key,
+      url: ApiConfig.uri(path).toString(),
+      cleanupWarning: json['cleanup_warning'] == true,
+    );
   }
 }
 
@@ -383,6 +412,7 @@ class Booking {
         monthlyFee: (fee ?? 0).round(),
         rating: 0,
         profileImageKey: json['profile_image_key']?.toString(),
+        cloudProfileImageUrl: json['profile_image_url']?.toString(),
       ),
       subject: json['subject']?.toString() ?? 'Not specified',
       date: date,
@@ -505,6 +535,7 @@ class UserProfile {
   final String fullName, username, email, phone, area, grade;
   final String role;
   final String? teachingMode;
+  final String? profileImageKey, profileImageUrl;
   const UserProfile({
     required this.fullName,
     required this.username,
@@ -514,6 +545,8 @@ class UserProfile {
     required this.grade,
     this.role = 'student',
     this.teachingMode,
+    this.profileImageKey,
+    this.profileImageUrl,
   });
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
@@ -531,6 +564,8 @@ class UserProfile {
       grade: readValue('grade', fallback: 'Not specified'),
       role: readValue('role'),
       teachingMode: _profileTeachingMode(json['teaching_mode']),
+      profileImageKey: _asText(json['profile_image_key']),
+      profileImageUrl: _asText(json['profile_image_url']),
     );
   }
 
@@ -547,6 +582,8 @@ class UserProfile {
     String? grade,
     String? role,
     String? teachingMode,
+    String? profileImageKey,
+    String? profileImageUrl,
   }) => UserProfile(
     fullName: fullName ?? this.fullName,
     username: username ?? this.username,
@@ -556,6 +593,8 @@ class UserProfile {
     grade: grade ?? this.grade,
     role: role ?? this.role,
     teachingMode: teachingMode ?? this.teachingMode,
+    profileImageKey: profileImageKey ?? this.profileImageKey,
+    profileImageUrl: profileImageUrl ?? this.profileImageUrl,
   );
 }
 
@@ -616,8 +655,6 @@ const teachingModeFilterOptions = {
 const classLevels = ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10'];
 const reservedUsernames = {'admin', 'tutor', 'rafiq', 'student01', 'nusrat'};
 
-/// Demo OTP accepted by the mock auth service. No code is ever sent.
-const demoOtp = '123456';
 const demoErrorPassword = 'wrongpass';
 
 const _slots = ['4:00 PM', '5:00 PM', '6:00 PM', '7:00 PM', '8:00 PM'];
@@ -719,7 +756,13 @@ UserProfile seedProfile() => const UserProfile(
 /// Error with a message that is safe to show to the user.
 class ServiceException implements Exception {
   final String message;
-  const ServiceException(this.message);
+  final int? statusCode;
+  final int? retryAfterSeconds;
+  const ServiceException(
+    this.message, {
+    this.statusCode,
+    this.retryAfterSeconds,
+  });
   @override
   String toString() => message;
 }
@@ -751,18 +794,27 @@ abstract class AuthService {
     required OtpChannel channel,
     required String target,
   });
-  Future<bool> confirmOtp({required OtpChannel channel, required String code});
+  Future<bool> confirmOtp({
+    required OtpChannel channel,
+    required String target,
+    required String code,
+  });
 }
 
 abstract class TutorService {
   Future<List<Tutor>> topRated({int limit = 4});
+  Future<List<TutorRecommendation>> recommendations({
+    String? subject,
+    int? maxFee,
+  });
   Future<PagedResult<Tutor>> search(TutorQuery query);
   Future<Tutor?> myTutorProfile();
   Future<TutorProfileImage> uploadMyProfileImage({
     required Uint8List bytes,
     required String filename,
+    bool isTutor = true,
   });
-  Future<void> deleteMyProfileImage();
+  Future<void> deleteMyProfileImage({bool isTutor = true});
   Future<List<TutorComment>> comments(int tutorId);
   Future<TutorComment> addComment(int tutorId, String text);
   Future<TutorComment> react(int tutorId, String commentId, Reaction reaction);
@@ -789,7 +841,11 @@ abstract class BookingService {
     String? note,
   });
   Future<void> cancel(String bookingId);
-  Future<void> respond(String bookingId, BookingStatus status, {String? message});
+  Future<void> respond(
+    String bookingId,
+    BookingStatus status, {
+    String? message,
+  });
 }
 
 abstract class ChatService {
@@ -822,7 +878,6 @@ class RestAuthService implements AuthService {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
 
   String? token;
-  String? _pendingOtpEmail;
 
   Future<void> restoreToken() async {
     token = await _storage.read(key: 'auth_token');
@@ -898,9 +953,6 @@ class RestAuthService implements AuthService {
       );
     }
   }
-
-  // Phone verification still uses the mock auth service.
-  final MockAuthService _demo = MockAuthService();
 
   Future<Map<String, dynamic>> updateCurrentUser(UserProfile profile) async {
     if (token == null) {
@@ -1128,6 +1180,7 @@ class RestAuthService implements AuthService {
 
       throw ServiceException(
         decoded['message']?.toString() ?? 'Request failed. Please try again.',
+        statusCode: response.statusCode,
       );
     } on ServiceException {
       rethrow;
@@ -1198,16 +1251,13 @@ class RestAuthService implements AuthService {
   Future<void> logout() async {
     await _storage.delete(key: 'auth_token');
     token = null;
-    _pendingOtpEmail = null;
   }
 
   @override
   Future<bool> isUsernameAvailable(String username) async {
     final normalizedUsername = username.trim();
 
-    if (normalizedUsername.length < 4 ||
-        normalizedUsername.length > 50 ||
-        !RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(normalizedUsername)) {
+    if (Validators.username(normalizedUsername) != null) {
       return false;
     }
 
@@ -1251,22 +1301,28 @@ class RestAuthService implements AuthService {
     required OtpChannel channel,
     required String target,
   }) async {
-    // Phone OTP is still in demo mode.
-    if (channel == OtpChannel.phone) {
-      return _demo.requestOtp(channel: channel, target: target);
-    }
-
-    final email = target.trim().toLowerCase();
+    final isEmail = channel == OtpChannel.email;
+    final normalizedTarget = isEmail
+        ? target.trim().toLowerCase()
+        : target.trim();
 
     try {
       final response = await http
           .post(
-            ApiConfig.uri('/api/auth/request-email-otp'),
+            ApiConfig.uri(
+              isEmail
+                  ? '/api/auth/request-email-otp'
+                  : '/api/auth/request-phone-otp',
+            ),
             headers: {
               'Accept': 'application/json',
               'Content-Type': 'application/json',
             },
-            body: jsonEncode({'email': email}),
+            body: jsonEncode(
+              isEmail
+                  ? {'email': normalizedTarget}
+                  : {'phone': normalizedTarget},
+            ),
           )
           .timeout(ApiConfig.requestTimeout);
 
@@ -1279,12 +1335,15 @@ class RestAuthService implements AuthService {
       if (response.statusCode >= 200 &&
           response.statusCode < 300 &&
           decoded['success'] == true) {
-        _pendingOtpEmail = email;
         return;
       }
 
       throw ServiceException(
-        decoded['message']?.toString() ?? 'Could not send email OTP.',
+        decoded['message']?.toString() ?? 'Could not send verification code.',
+        statusCode: response.statusCode,
+        retryAfterSeconds: decoded['retry_after_seconds'] is num
+            ? (decoded['retry_after_seconds'] as num).toInt()
+            : null,
       );
     } on ServiceException {
       rethrow;
@@ -1302,30 +1361,31 @@ class RestAuthService implements AuthService {
   @override
   Future<bool> confirmOtp({
     required OtpChannel channel,
+    required String target,
     required String code,
   }) async {
-    // Phone OTP is still in demo mode.
-    if (channel == OtpChannel.phone) {
-      return _demo.confirmOtp(channel: channel, code: code);
-    }
-
-    final email = _pendingOtpEmail;
-
-    if (email == null || email.isEmpty) {
-      throw const ServiceException(
-        'Please request a new email verification code.',
-      );
-    }
+    final isEmail = channel == OtpChannel.email;
+    final normalizedTarget = isEmail
+        ? target.trim().toLowerCase()
+        : target.trim();
 
     try {
       final response = await http
           .post(
-            ApiConfig.uri('/api/auth/verify-email-otp'),
+            ApiConfig.uri(
+              isEmail
+                  ? '/api/auth/verify-email-otp'
+                  : '/api/auth/verify-phone-otp',
+            ),
             headers: {
               'Accept': 'application/json',
               'Content-Type': 'application/json',
             },
-            body: jsonEncode({'email': email, 'code': code.trim()}),
+            body: jsonEncode({
+              if (isEmail) 'email': normalizedTarget,
+              if (!isEmail) 'phone': normalizedTarget,
+              'code': code.trim(),
+            }),
           )
           .timeout(ApiConfig.requestTimeout);
 
@@ -1338,12 +1398,12 @@ class RestAuthService implements AuthService {
       if (response.statusCode >= 200 &&
           response.statusCode < 300 &&
           decoded['success'] == true) {
-        _pendingOtpEmail = null;
         return true;
       }
 
       throw ServiceException(
         decoded['message']?.toString() ?? 'Invalid or expired OTP.',
+        statusCode: response.statusCode,
       );
     } on ServiceException {
       rethrow;
@@ -1389,15 +1449,21 @@ class MockAuthService implements AuthService {
   Future<void> requestOtp({
     required OtpChannel channel,
     required String target,
-  }) => _delay(500);
+  }) async {
+    throw const ServiceException(
+      'Verification code delivery is unavailable in offline mode.',
+    );
+  }
 
   @override
   Future<bool> confirmOtp({
     required OtpChannel channel,
+    required String target,
     required String code,
   }) async {
-    await _delay(600);
-    return code == demoOtp;
+    throw const ServiceException(
+      'Verification is unavailable in offline mode.',
+    );
   }
 }
 
@@ -1423,20 +1489,28 @@ class MockTutorService implements TutorService {
   }
 
   @override
+  Future<List<TutorRecommendation>> recommendations({
+    String? subject,
+    int? maxFee,
+  }) async => [];
+
+  @override
   Future<Tutor?> myTutorProfile() async => null;
 
   @override
   Future<TutorProfileImage> uploadMyProfileImage({
     required Uint8List bytes,
     required String filename,
+    bool isTutor = true,
   }) async => throw const ServiceException(
-    'Profile image upload is available only with a connected tutor account.',
+    'Profile image upload is available only with a connected account.',
   );
 
   @override
-  Future<void> deleteMyProfileImage() async => throw const ServiceException(
-    'Profile image removal is available only with a connected tutor account.',
-  );
+  Future<void> deleteMyProfileImage({bool isTutor = true}) async =>
+      throw const ServiceException(
+        'Profile image removal is available only with a connected account.',
+      );
 
   @override
   Future<PagedResult<Tutor>> search(TutorQuery q) async {
@@ -1656,7 +1730,11 @@ class MockBookingService implements BookingService {
   }
 
   @override
-  Future<void> respond(String bookingId, BookingStatus status, {String? message}) async {
+  Future<void> respond(
+    String bookingId,
+    BookingStatus status, {
+    String? message,
+  }) async {
     await _delay(300);
     final booking = _items.firstWhere((item) => item.id == bookingId);
     booking.status = status;
@@ -1674,10 +1752,14 @@ class RestBookingService implements BookingService {
 
   Future<Map<String, String>> _headers({bool json = false}) async {
     final auth = Services.auth;
-    if (auth is! RestAuthService) throw const ServiceException('Please log in to continue.');
+    if (auth is! RestAuthService)
+      throw const ServiceException('Please log in to continue.');
     if (auth.token == null || auth.token!.isEmpty) await auth.restoreToken();
     final token = auth.token;
-    if (token == null || token.isEmpty) throw const ServiceException('Your session has expired. Please log in again.');
+    if (token == null || token.isEmpty)
+      throw const ServiceException(
+        'Your session has expired. Please log in again.',
+      );
     return {
       'Accept': 'application/json',
       if (json) 'Content-Type': 'application/json',
@@ -1685,17 +1767,33 @@ class RestBookingService implements BookingService {
     };
   }
 
-  Future<Map<String, dynamic>> _request(String method, String path, {Map<String, dynamic>? body}) async {
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
     try {
       final uri = ApiConfig.uri(path);
       final headers = await _headers(json: body != null);
       final response = switch (method) {
-        'POST' => await _client.post(uri, headers: headers, body: jsonEncode(body)).timeout(ApiConfig.requestTimeout),
-        'PATCH' => await _client.patch(uri, headers: headers, body: jsonEncode(body)).timeout(ApiConfig.requestTimeout),
-        _ => await _client.get(uri, headers: headers).timeout(ApiConfig.requestTimeout),
+        'POST' =>
+          await _client
+              .post(uri, headers: headers, body: jsonEncode(body))
+              .timeout(ApiConfig.requestTimeout),
+        'PATCH' =>
+          await _client
+              .patch(uri, headers: headers, body: jsonEncode(body))
+              .timeout(ApiConfig.requestTimeout),
+        _ =>
+          await _client
+              .get(uri, headers: headers)
+              .timeout(ApiConfig.requestTimeout),
       };
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      if (decoded is! Map<String, dynamic>) throw const ServiceException('The server sent an unexpected booking response.');
+      if (decoded is! Map<String, dynamic>)
+        throw const ServiceException(
+          'The server sent an unexpected booking response.',
+        );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         if (decoded['code'] == 'TUTOR_PROFILE_UNOWNED') {
           throw const ServiceException(
@@ -1703,19 +1801,31 @@ class RestBookingService implements BookingService {
           );
         }
         final message = decoded['message'];
-        throw ServiceException(message is String ? message : 'Booking request failed (HTTP ${response.statusCode}).');
+        throw ServiceException(
+          message is String
+              ? message
+              : 'Booking request failed (HTTP ${response.statusCode}).',
+        );
       }
       return decoded;
     } on TimeoutException {
-      throw const ServiceException('The server took too long to respond. Please try again.');
+      throw const ServiceException(
+        'The server took too long to respond. Please try again.',
+      );
     } on http.ClientException {
-      throw ServiceException('Could not reach the server at ${ApiConfig.baseUrl}.');
+      throw ServiceException(
+        'Could not reach the server at ${ApiConfig.baseUrl}.',
+      );
     } on FormatException {
-      throw const ServiceException('The server sent an unreadable booking response.');
+      throw const ServiceException(
+        'The server sent an unreadable booking response.',
+      );
     } on ServiceException {
       rethrow;
     } catch (_) {
-      throw const ServiceException('A network error occurred. Please try again.');
+      throw const ServiceException(
+        'A network error occurred. Please try again.',
+      );
     }
   }
 
@@ -1723,7 +1833,9 @@ class RestBookingService implements BookingService {
     try {
       return Booking.fromJson(json);
     } on FormatException {
-      throw const ServiceException('Invalid booking data received from server.');
+      throw const ServiceException(
+        'Invalid booking data received from server.',
+      );
     }
   }
 
@@ -1731,21 +1843,36 @@ class RestBookingService implements BookingService {
   Future<List<Booking>> list() async {
     final result = await _request('GET', '/api/bookings/my');
     final items = result['bookings'];
-    if (result['success'] != true || items is! List) throw const ServiceException('Invalid bookings response from server.');
-    return items.map((item) => _parseBooking(Map<String, dynamic>.from(item as Map))).toList();
+    if (result['success'] != true || items is! List)
+      throw const ServiceException('Invalid bookings response from server.');
+    return items
+        .map((item) => _parseBooking(Map<String, dynamic>.from(item as Map)))
+        .toList();
   }
 
   @override
-  Future<Booking> create({required Tutor tutor, required String subject, required DateTime date, required String slot, String? note}) async {
-    final result = await _request('POST', '/api/bookings', body: {
-      'tutor_id': tutor.id,
-      'subject': subject,
-      'requested_date': '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
-      'requested_time': slot,
-      'message': note,
-    });
+  Future<Booking> create({
+    required Tutor tutor,
+    required String subject,
+    required DateTime date,
+    required String slot,
+    String? note,
+  }) async {
+    final result = await _request(
+      'POST',
+      '/api/bookings',
+      body: {
+        'tutor_id': tutor.id,
+        'subject': subject,
+        'requested_date':
+            '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+        'requested_time': slot,
+        'message': note,
+      },
+    );
     final booking = result['booking'];
-    if (result['success'] != true || booking is! Map) throw const ServiceException('Invalid booking response from server.');
+    if (result['success'] != true || booking is! Map)
+      throw const ServiceException('Invalid booking response from server.');
     _revision.value++;
     return _parseBooking(Map<String, dynamic>.from(booking));
   }
@@ -1757,14 +1884,19 @@ class RestBookingService implements BookingService {
   }
 
   @override
-  Future<void> respond(String bookingId, BookingStatus status, {String? message}) async {
+  Future<void> respond(
+    String bookingId,
+    BookingStatus status, {
+    String? message,
+  }) async {
     if (status != BookingStatus.accepted && status != BookingStatus.rejected) {
       throw const ServiceException('Choose accept or reject for this request.');
     }
-    await _request('PATCH', '/api/bookings/$bookingId/respond', body: {
-      'status': status.name,
-      'tutor_response': message,
-    });
+    await _request(
+      'PATCH',
+      '/api/bookings/$bookingId/respond',
+      body: {'status': status.name, 'tutor_response': message},
+    );
     _revision.value++;
   }
 }
@@ -2050,6 +2182,67 @@ class ApiTutorService implements TutorService {
   }
 
   @override
+  Future<List<TutorRecommendation>> recommendations({
+    String? subject,
+    int? maxFee,
+  }) async {
+    final cleanSubject = _clean(subject, 'subject');
+    if (maxFee != null && (maxFee < 0 || maxFee > 1000000000)) {
+      throw const ServiceException('The maximum monthly fee is invalid.');
+    }
+    final uri = ApiConfig.uri('/api/tutors/recommendations', {
+      'subject': ?cleanSubject,
+      'max_fee': ?maxFee?.toString(),
+    });
+    final response = await _authenticatedGet(uri);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _httpError(response);
+    }
+    final body = _decode(response.bodyBytes);
+    if (body is! Map<String, dynamic> ||
+        body['success'] != true ||
+        body['recommendations'] is! List) {
+      throw const ServiceException(
+        'Invalid tutor recommendations response from server.',
+      );
+    }
+
+    final recommendations = <TutorRecommendation>[];
+    for (final item in body['recommendations'] as List) {
+      final score = item is Map<String, dynamic>
+          ? _asDouble(item['score'])
+          : null;
+      if (item is! Map<String, dynamic> ||
+          item['tutor'] is! Map<String, dynamic> ||
+          score == null ||
+          score < 0 ||
+          score > 100 ||
+          item['reasons'] is! List ||
+          (item['reasons'] as List).any((reason) => reason is! String)) {
+        throw const ServiceException(
+          'Invalid tutor recommendations response from server.',
+        );
+      }
+      try {
+        recommendations.add(
+          TutorRecommendation(
+            tutor: Tutor.fromJson(item['tutor'] as Map<String, dynamic>),
+            score: score,
+            reasons: List<String>.unmodifiable(
+              (item['reasons'] as List).cast<String>(),
+            ),
+          ),
+        );
+      } on FormatException {
+        throw const ServiceException(
+          'Invalid tutor recommendations response from server.',
+        );
+      }
+    }
+    return recommendations;
+  }
+
+  @override
   Future<Tutor?> myTutorProfile() async {
     final response = await _authenticatedGet(ApiConfig.uri('/api/tutors/me'));
     if (response.statusCode == 404) return null;
@@ -2072,10 +2265,33 @@ class ApiTutorService implements TutorService {
 
   static const int maxProfileImageBytes = 5 * 1024 * 1024;
 
+  static bool _isSupportedProfileImage(Uint8List bytes, String filename) {
+    final extension = filename.split('.').last.toLowerCase();
+    if (extension == 'jpg' || extension == 'jpeg') {
+      return bytes.length >= 3 &&
+          bytes[0] == 0xff &&
+          bytes[1] == 0xd8 &&
+          bytes[2] == 0xff;
+    }
+    if (extension == 'png') {
+      const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      return bytes.length >= signature.length &&
+          Iterable<int>.generate(signature.length)
+              .every((index) => bytes[index] == signature[index]);
+    }
+    if (extension == 'webp') {
+      return bytes.length >= 12 &&
+          String.fromCharCodes(bytes.sublist(0, 4)) == 'RIFF' &&
+          String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP';
+    }
+    return false;
+  }
+
   @override
   Future<TutorProfileImage> uploadMyProfileImage({
     required Uint8List bytes,
     required String filename,
+    bool isTutor = true,
   }) async {
     if (bytes.isEmpty) {
       throw const ServiceException('Choose an image before uploading.');
@@ -2083,13 +2299,20 @@ class ApiTutorService implements TutorService {
     if (bytes.length > maxProfileImageBytes) {
       throw const ServiceException('Choose an image that is 5 MB or smaller.');
     }
+    final selectedName = filename.split(RegExp(r'[/\\]')).last;
+    if (!_isSupportedProfileImage(bytes, selectedName)) {
+      throw const ServiceException('Choose a valid JPEG, PNG, or WebP image.');
+    }
 
     final authHeaders = await _authHeaders();
     final request = http.MultipartRequest(
       'POST',
-      ApiConfig.uri('/api/tutors/me/profile-image'),
+      ApiConfig.uri(
+        isTutor
+            ? '/api/tutors/me/profile-image'
+            : '/api/students/me/profile-image',
+      ),
     )..headers.addAll(authHeaders);
-    final selectedName = filename.split(RegExp(r'[/\\]')).last;
     final safeName = selectedName.replaceAll(RegExp(r'[\r\n"]'), '_').trim();
     request.files.add(
       http.MultipartFile.fromBytes(
@@ -2135,11 +2358,15 @@ class ApiTutorService implements TutorService {
   }
 
   @override
-  Future<void> deleteMyProfileImage() async {
+  Future<void> deleteMyProfileImage({bool isTutor = true}) async {
     try {
       final response = await _client
           .delete(
-            ApiConfig.uri('/api/tutors/me/profile-image'),
+            ApiConfig.uri(
+              isTutor
+                  ? '/api/tutors/me/profile-image'
+                  : '/api/students/me/profile-image',
+            ),
             headers: await _authHeaders(),
           )
           .timeout(ApiConfig.requestTimeout);
@@ -2179,6 +2406,11 @@ class ApiTutorService implements TutorService {
     }
     if (response.statusCode == 413) {
       return const ServiceException('Choose an image that is 5 MB or smaller.');
+    }
+    if (response.statusCode == 503) {
+      return const ServiceException(
+        'Profile image storage is not configured. Please contact support.',
+      );
     }
     if (response.statusCode >= 500) {
       return const ServiceException(
@@ -2671,7 +2903,8 @@ class Validators {
   static String? email(String? v) {
     final s = v?.trim() ?? '';
     if (s.isEmpty) return 'Enter your email';
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]{2,}$').hasMatch(s)) {
+    if (s.length > 255 ||
+        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(s)) {
       return 'Enter a valid email, like name@example.com';
     }
     return null;
@@ -2679,9 +2912,17 @@ class Validators {
 
   /// Bangladesh mobile number without country code, e.g. 1712345678 or 01712345678.
   static String? phone(String? v) {
-    var d = (v ?? '').replaceAll(RegExp(r'[\s-]'), '');
+    var d = (v ?? '').trim();
     if (d.isEmpty) return 'Enter your phone number';
-    if (!RegExp(r'^\d+$').hasMatch(d)) return 'Use digits only';
+    if (!RegExp(r'^[+\d\s-]+$').hasMatch(d)) {
+      return 'Use digits, spaces, hyphens, and an optional + country code';
+    }
+    d = d.replaceAll(RegExp(r'\D'), '');
+    if (d.startsWith('00880')) {
+      d = d.substring(5);
+    } else if (d.startsWith('880')) {
+      d = d.substring(3);
+    }
     if (d.startsWith('0')) d = d.substring(1);
     if (!RegExp(r'^1[3-9]\d{8}$').hasMatch(d)) {
       return 'Enter a valid mobile number, like 17XXXXXXXX';
@@ -4508,204 +4749,8 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-// ───────── screens/otp_sheet.dart ─────────
-/// Demo OTP sheet. Returns true if the sample code was entered.
-Future<bool?> showDemoOtpSheet(
-  BuildContext context, {
-  required OtpChannel channel,
-  required String target,
-}) {
-  return showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (ctx) => _OtpSheet(channel: channel, target: target),
-  );
-}
-
-class _OtpSheet extends StatefulWidget {
-  final OtpChannel channel;
-  final String target;
-  const _OtpSheet({required this.channel, required this.target});
-
-  @override
-  State<_OtpSheet> createState() => _OtpSheetState();
-}
-
-class _OtpSheetState extends State<_OtpSheet> {
-  final _code = TextEditingController();
-  bool _busy = false;
-  String? _error;
-
-  bool get _isEmail => widget.channel == OtpChannel.email;
-
-  @override
-  void dispose() {
-    _code.dispose();
-    super.dispose();
-  }
-
-  Future<void> _confirm() async {
-    final code = _code.text.trim();
-
-    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
-      setState(() => _error = 'Enter all 6 digits.');
-      return;
-    }
-
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-
-    try {
-      final ok = await Services.auth.confirmOtp(
-        channel: widget.channel,
-        code: code,
-      );
-
-      if (!mounted) return;
-
-      if (ok) {
-        Navigator.pop(context, true);
-      } else {
-        setState(() {
-          _busy = false;
-          _error = _isEmail
-              ? 'Invalid or expired code. Please try again.'
-              : 'Phone verification is not available yet.';
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _busy = false;
-        _error = e is ServiceException
-            ? e.message
-            : 'Verification failed. Please try again.';
-      });
-    }
-  }
-
-  Future<void> _resend() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-
-    try {
-      await Services.auth.requestOtp(
-        channel: widget.channel,
-        target: widget.target,
-      );
-
-      if (!mounted) return;
-
-      setState(() => _busy = false);
-
-      showInfo(
-        context,
-        _isEmail ? 'A new verification code has been sent to your email.' : 'No verification code was sent. Phone verification is not available yet.',
-      );
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _busy = false;
-        _error = e is ServiceException
-            ? e.message
-            : 'Could not send the code. Please try again.';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        24,
-        24,
-        MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _isEmail ? 'Verify your email' : 'Phone verification',
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 10),
-
-            if (_isEmail)
-              Text(
-                'Enter the 6-digit verification code sent to '
-                '${widget.target}. The code expires in 5 minutes.',
-                style: const TextStyle(color: C.muted),
-              )
-            else
-              Text(
-                'Phone verification is not available yet. No code is sent to ${widget.target}.',
-                style: const TextStyle(color: C.muted),
-              ),
-
-            const SizedBox(height: 16),
-            TextField(
-              controller: _code,
-              enabled: !_busy,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 26,
-                letterSpacing: 10,
-                fontWeight: FontWeight.w700,
-              ),
-              onChanged: (_) {
-                if (_error != null) {
-                  setState(() => _error = null);
-                }
-              },
-              decoration: InputDecoration(counterText: '', errorText: _error),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _busy ? null : _confirm,
-                child: _busy
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Text(_isEmail ? 'Verify code' : 'Continue'),
-              ),
-            ),
-            Center(
-              child: TextButton(
-                onPressed: _busy ? null : _resend,
-                child: Text('Resend code'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 // ───────── screens/register_screen.dart ─────────
-enum _NameCheck { idle, checking, available, taken }
+enum _NameCheck { idle, checking, available, taken, error }
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -4722,11 +4767,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _phone = TextEditingController();
   final _pw = TextEditingController();
   final _pw2 = TextEditingController();
+  final _emailOtp = TextEditingController();
+  final _phoneOtp = TextEditingController();
 
   String _role = 'student';
   String? _area, _grade, _mode;
   bool _agree = false, _agreeError = false, _submitting = false;
-  bool _emailDemoChecked = false, _phoneDemoChecked = false;
+  bool _emailVerified = false, _phoneVerified = false;
+  bool _emailCodeSent = false, _phoneCodeSent = false;
+  bool _emailSending = false, _phoneSending = false;
+  bool _emailVerifying = false, _phoneVerifying = false;
+  String? _emailOtpError, _phoneOtpError;
+  DateTime? _emailResendAt, _phoneResendAt;
+  int _emailRequestVersion = 0, _phoneRequestVersion = 0;
+  Timer? _otpCooldownTimer;
 
   _NameCheck _nameCheck = _NameCheck.idle;
   Timer? _debounce;
@@ -4735,9 +4789,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _otpCooldownTimer?.cancel();
     for (final c in [_name, _user, _email, _phone, _pw, _pw2]) {
       c.dispose();
     }
+    _emailOtp.dispose();
+    _phoneOtp.dispose();
     super.dispose();
   }
 
@@ -4750,38 +4807,312 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
     setState(() => _nameCheck = _NameCheck.checking);
     _debounce = Timer(const Duration(milliseconds: 500), () async {
-      final free = await Services.auth.isUsernameAvailable(v);
-      if (!mounted || token != _token) {
-        return; // a newer keystroke replaced this check
+      try {
+        final free = await Services.auth.isUsernameAvailable(v.trim());
+        if (!mounted || token != _token) return;
+        setState(
+          () => _nameCheck = free ? _NameCheck.available : _NameCheck.taken,
+        );
+      } on ServiceException {
+        if (!mounted || token != _token) return;
+        setState(() => _nameCheck = _NameCheck.error);
       }
-      setState(
-        () => _nameCheck = free ? _NameCheck.available : _NameCheck.taken,
-      );
     });
   }
 
-  Future<void> _demoOtp(OtpChannel channel) async {
+  int _cooldownSeconds(OtpChannel channel) {
     final isEmail = channel == OtpChannel.email;
-    final err = isEmail
-        ? Validators.email(_email.text)
-        : Validators.phone(_phone.text);
+    final resendAt = isEmail ? _emailResendAt : _phoneResendAt;
+    if (resendAt == null) return 0;
+    final remaining = resendAt.difference(DateTime.now()).inSeconds;
+    return remaining > 0 ? remaining : 0;
+  }
+
+  void _startCooldownTicker() {
+    _otpCooldownTimer ??= Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) return;
+      setState(() {});
+      if (_cooldownSeconds(OtpChannel.email) == 0 &&
+          _cooldownSeconds(OtpChannel.phone) == 0) {
+        timer.cancel();
+        _otpCooldownTimer = null;
+      }
+    });
+  }
+
+  void _onEmailChanged(String _) {
+    _emailRequestVersion++;
+    setState(() {
+      _emailVerified = false;
+      _emailCodeSent = false;
+      _emailSending = false;
+      _emailVerifying = false;
+      _emailOtpError = null;
+      _emailResendAt = null;
+      _emailOtp.clear();
+    });
+  }
+
+  void _onPhoneChanged(String _) {
+    _phoneRequestVersion++;
+    setState(() {
+      _phoneVerified = false;
+      _phoneCodeSent = false;
+      _phoneSending = false;
+      _phoneVerifying = false;
+      _phoneOtpError = null;
+      _phoneResendAt = null;
+      _phoneOtp.clear();
+    });
+  }
+
+  Future<void> _requestOtp(OtpChannel channel) async {
+    final isEmail = channel == OtpChannel.email;
+    if (isEmail
+        ? (_emailSending || _emailVerified)
+        : (_phoneSending || _phoneVerified)) {
+      return;
+    }
+    final target = isEmail ? _email.text.trim() : _phone.text.trim();
+    final err = isEmail ? Validators.email(target) : Validators.phone(target);
     if (err != null) {
       showError(context, err);
       return;
     }
-    final ok = await showDemoOtpSheet(
-      context,
-      channel: channel,
-      target: isEmail ? _email.text.trim() : '+880 ${_phone.text.trim()}',
-    );
-    if (!mounted || ok != true) return;
+    final remaining = _cooldownSeconds(channel);
+    if (remaining > 0) {
+      showInfo(
+        context,
+        'Please wait $remaining seconds before requesting another code.',
+      );
+      return;
+    }
+
+    final requestVersion = isEmail
+        ? ++_emailRequestVersion
+        : ++_phoneRequestVersion;
     setState(() {
       if (isEmail) {
-        _emailDemoChecked = true;
+        _emailSending = true;
+        _emailCodeSent = false;
+        _emailOtp.clear();
+        _emailOtpError = null;
       } else {
-        _phoneDemoChecked = true;
+        _phoneSending = true;
+        _phoneCodeSent = false;
+        _phoneOtp.clear();
+        _phoneOtpError = null;
       }
     });
+
+    try {
+      await Services.auth.requestOtp(channel: channel, target: target);
+      if (!mounted ||
+          requestVersion !=
+              (isEmail ? _emailRequestVersion : _phoneRequestVersion)) {
+        return;
+      }
+      setState(() {
+        if (isEmail) {
+          _emailSending = false;
+          _emailCodeSent = true;
+          _emailResendAt = DateTime.now().add(const Duration(seconds: 60));
+        } else {
+          _phoneSending = false;
+          _phoneCodeSent = true;
+          _phoneResendAt = DateTime.now().add(const Duration(seconds: 60));
+        }
+      });
+      _startCooldownTicker();
+    } on ServiceException catch (e) {
+      if (!mounted ||
+          requestVersion !=
+              (isEmail ? _emailRequestVersion : _phoneRequestVersion)) {
+        return;
+      }
+      final retryAfterSeconds = e.retryAfterSeconds;
+      setState(() {
+        if (isEmail) {
+          _emailSending = false;
+          _emailOtpError = e.message;
+          if (retryAfterSeconds != null && retryAfterSeconds > 0) {
+            _emailResendAt = DateTime.now().add(
+              Duration(seconds: retryAfterSeconds),
+            );
+          }
+        } else {
+          _phoneSending = false;
+          _phoneOtpError = e.message;
+          if (retryAfterSeconds != null && retryAfterSeconds > 0) {
+            _phoneResendAt = DateTime.now().add(
+              Duration(seconds: retryAfterSeconds),
+            );
+          }
+        }
+      });
+      if (retryAfterSeconds != null && retryAfterSeconds > 0) {
+        _startCooldownTicker();
+      }
+    }
+  }
+
+  Future<void> _verifyOtp(OtpChannel channel) async {
+    final isEmail = channel == OtpChannel.email;
+    if (isEmail
+        ? (_emailSending || _emailVerifying || _emailVerified)
+        : (_phoneSending || _phoneVerifying || _phoneVerified)) {
+      return;
+    }
+    final target = isEmail ? _email.text.trim() : _phone.text.trim();
+    final code = (isEmail ? _emailOtp.text : _phoneOtp.text).trim();
+    final codeSent = isEmail ? _emailCodeSent : _phoneCodeSent;
+    if (!codeSent) {
+      setState(() {
+        if (isEmail) {
+          _emailOtpError = 'Request an email code first.';
+        } else {
+          _phoneOtpError = 'Request a phone code first.';
+        }
+      });
+      return;
+    }
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      setState(() {
+        if (isEmail) {
+          _emailOtpError = 'Enter the 6-digit email code.';
+        } else {
+          _phoneOtpError = 'Enter the 6-digit phone code.';
+        }
+      });
+      return;
+    }
+
+    final requestVersion = isEmail
+        ? _emailRequestVersion
+        : _phoneRequestVersion;
+    setState(() {
+      if (isEmail) {
+        _emailVerifying = true;
+        _emailOtpError = null;
+      } else {
+        _phoneVerifying = true;
+        _phoneOtpError = null;
+      }
+    });
+    try {
+      final verified = await Services.auth.confirmOtp(
+        channel: channel,
+        target: target,
+        code: code,
+      );
+      if (!mounted ||
+          requestVersion !=
+              (isEmail ? _emailRequestVersion : _phoneRequestVersion)) {
+        return;
+      }
+      setState(() {
+        if (isEmail) {
+          _emailVerifying = false;
+          _emailVerified = verified;
+          if (!verified) {
+            _emailOtpError = 'The email code is invalid or expired.';
+          }
+        } else {
+          _phoneVerifying = false;
+          _phoneVerified = verified;
+          if (!verified) {
+            _phoneOtpError = 'The phone code is invalid or expired.';
+          }
+        }
+      });
+    } on ServiceException catch (e) {
+      if (!mounted ||
+          requestVersion !=
+              (isEmail ? _emailRequestVersion : _phoneRequestVersion)) {
+        return;
+      }
+      setState(() {
+        if (isEmail) {
+          _emailVerifying = false;
+          _emailOtpError = e.message;
+        } else {
+          _phoneVerifying = false;
+          _phoneOtpError = e.message;
+        }
+      });
+    }
+  }
+
+  Widget _otpStatus(OtpChannel channel) {
+    final isEmail = channel == OtpChannel.email;
+    final verified = isEmail ? _emailVerified : _phoneVerified;
+    final error = isEmail ? _emailOtpError : _phoneOtpError;
+    final sent = isEmail ? _emailCodeSent : _phoneCodeSent;
+    if (verified) {
+      return const Text(
+        'Verified.',
+        style: TextStyle(fontSize: 12, color: C.success),
+      );
+    }
+    if (error != null) {
+      return Text(error, style: const TextStyle(fontSize: 12, color: C.danger));
+    }
+    if (sent) {
+      return const Text(
+        'Code sent. It expires in 5 minutes.',
+        style: TextStyle(fontSize: 12, color: C.muted),
+      );
+    }
+    return const Text(
+      'Not requested. Request a code to verify.',
+      style: TextStyle(fontSize: 12, color: C.muted),
+    );
+  }
+
+  Widget _otpCodeField(OtpChannel channel, bool busy) {
+    final isEmail = channel == OtpChannel.email;
+    final verified = isEmail ? _emailVerified : _phoneVerified;
+    final sent = isEmail ? _emailCodeSent : _phoneCodeSent;
+    final sending = isEmail ? _emailSending : _phoneSending;
+    final verifying = isEmail ? _emailVerifying : _phoneVerifying;
+    return TextFormField(
+      controller: isEmail ? _emailOtp : _phoneOtp,
+      enabled: !busy && !sending && !verified,
+      keyboardType: TextInputType.number,
+      maxLength: 6,
+      textInputAction: TextInputAction.done,
+      decoration: InputDecoration(
+        labelText: isEmail
+            ? 'Email verification code'
+            : 'Phone verification code',
+        counterText: '',
+        suffixIcon: verified
+            ? const Icon(Icons.check_circle, color: C.success)
+            : TextButton(
+                onPressed: busy || verifying || !sent
+                    ? null
+                    : () => _verifyOtp(channel),
+                child: Text(verifying ? 'Verifying…' : 'Verify'),
+              ),
+      ),
+      onChanged: (_) {
+        if (isEmail && _emailOtpError != null) {
+          setState(() => _emailOtpError = null);
+        } else if (!isEmail && _phoneOtpError != null) {
+          setState(() => _phoneOtpError = null);
+        }
+      },
+    );
+  }
+
+  String _sendCodeLabel(OtpChannel channel) {
+    final isEmail = channel == OtpChannel.email;
+    if (isEmail ? _emailVerified : _phoneVerified) return 'Verified';
+    final remaining = _cooldownSeconds(channel);
+    if (remaining > 0) return 'Resend in ${remaining}s';
+    return (isEmail ? _emailCodeSent : _phoneCodeSent)
+        ? 'Resend code'
+        : 'Send code';
   }
 
   Future<void> _submit() async {
@@ -4792,8 +5123,33 @@ class _RegisterScreenState extends State<RegisterScreen> {
       showError(context, 'Please fix the highlighted fields.');
       return;
     }
-    if (_nameCheck == _NameCheck.checking) {
-      showInfo(context, 'Wait for the username check to finish.');
+    if (_nameCheck != _NameCheck.available) {
+      switch (_nameCheck) {
+        case _NameCheck.checking:
+          showInfo(context, 'Wait for the username check to finish.');
+        case _NameCheck.taken:
+          showError(context, 'This username is already in use. Try another.');
+        case _NameCheck.error:
+          showError(context, 'Unable to verify username. Try again.');
+        case _NameCheck.idle:
+          showInfo(context, 'Check username availability before continuing.');
+        case _NameCheck.available:
+          break;
+      }
+      return;
+    }
+    if (!_emailVerified) {
+      showError(
+        context,
+        'Verify your email address before creating an account.',
+      );
+      return;
+    }
+    if (!_phoneVerified) {
+      showError(
+        context,
+        'Verify your phone number before creating an account.',
+      );
       return;
     }
     setState(() => _submitting = true);
@@ -4819,7 +5175,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
       Navigator.pop(context);
     } on ServiceException catch (e) {
       if (!mounted) return;
-      setState(() => _submitting = false);
+      setState(() {
+        _submitting = false;
+        if (e.statusCode == 403) {
+          _emailVerified = false;
+          _phoneVerified = false;
+          _emailCodeSent = false;
+          _phoneCodeSent = false;
+          _emailOtpError = e.message;
+          _phoneOtpError = e.message;
+          _emailOtp.clear();
+          _phoneOtp.clear();
+        }
+        if (e.statusCode == 409 &&
+            e.message ==
+                'This username is already in use. Please choose another.') {
+          _nameCheck = _NameCheck.taken;
+        }
+      });
       showError(context, e.message);
     }
   }
@@ -4839,6 +5212,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
         return const Icon(Icons.check_circle, color: C.success);
       case _NameCheck.taken:
         return const Icon(Icons.cancel, color: C.danger);
+      case _NameCheck.error:
+        return IconButton(
+          tooltip: 'Retry username check',
+          onPressed: () => _onUsernameChanged(_user.text),
+          icon: const Icon(Icons.error_outline, color: C.danger),
+        );
       case _NameCheck.idle:
         return null;
     }
@@ -4847,25 +5226,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? get _usernameHelper => switch (_nameCheck) {
     _NameCheck.checking => 'Checking username availability…',
     _NameCheck.available => 'Username is available.',
-    _NameCheck.taken => null,
-    _NameCheck.idle => 'Use 4–50 letters, numbers, or underscores.',
+    _NameCheck.taken => 'This username is already in use. Try another.',
+    _NameCheck.error =>
+      'Unable to verify username. Check your connection and try again.',
+    _NameCheck.idle => 'Use 4–20 characters, start with a letter, and use letters, numbers, or underscores.',
   };
-
-  Widget _demoStatus(bool done, {required bool isEmail}) => done
-      ? Padding(
-          padding: EdgeInsets.only(top: 6, left: 4),
-          child: Text(
-            isEmail
-                ? 'Email address verified.'
-                : 'Phone number has not been verified.',
-            style: TextStyle(
-              fontSize: 12,
-              color: C.sea,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        )
-      : const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
@@ -4932,9 +5297,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                     validator: (v) =>
                         Validators.username(v) ??
-                        (_nameCheck == _NameCheck.taken
-                            ? 'This username is already in use. Try another.'
-                            : null),
+                        switch (_nameCheck) {
+                          _NameCheck.checking =>
+                            'Wait for the username check to finish.',
+                          _NameCheck.taken =>
+                            'This username is already in use. Try another.',
+                          _NameCheck.error => 'Unable to verify username. Check your connection and try again.',
+                          _NameCheck.idle =>
+                            'Check username availability before continuing.',
+                          _NameCheck.available => null,
+                        },
                   ),
                   const SizedBox(height: 14),
                   TextFormField(
@@ -4943,19 +5315,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
                     autovalidateMode: AutovalidateMode.onUserInteraction,
-                    onChanged: (_) => setState(() => _emailDemoChecked = false),
+                    onChanged: _onEmailChanged,
                     decoration: InputDecoration(
                       labelText: 'Email',
                       suffixIcon: TextButton(
-                        onPressed: busy
+                        onPressed:
+                            busy ||
+                                _emailVerified ||
+                                _emailSending ||
+                                _cooldownSeconds(OtpChannel.email) > 0
                             ? null
-                            : () => _demoOtp(OtpChannel.email),
-                        child: const Text('Send code'),
+                            : () => _requestOtp(OtpChannel.email),
+                        child: Text(
+                          _emailSending
+                              ? 'Sending…'
+                              : _sendCodeLabel(OtpChannel.email),
+                        ),
                       ),
                     ),
                     validator: Validators.email,
                   ),
-                  _demoStatus(_emailDemoChecked, isEmail: true),
+                  _otpCodeField(OtpChannel.email, busy),
+                  _otpStatus(OtpChannel.email),
                   const SizedBox(height: 14),
                   TextFormField(
                     controller: _phone,
@@ -4963,21 +5344,30 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     keyboardType: TextInputType.phone,
                     textInputAction: TextInputAction.next,
                     autovalidateMode: AutovalidateMode.onUserInteraction,
-                    onChanged: (_) => setState(() => _phoneDemoChecked = false),
+                    onChanged: _onPhoneChanged,
                     decoration: InputDecoration(
                       labelText: 'Mobile number',
                       prefixText: '+880 ',
-                      helperText: 'Phone verification is not available yet. This number will not be verified.',
+                      helperText: 'A verification code expires in 5 minutes.',
                       suffixIcon: TextButton(
-                        onPressed: busy
+                        onPressed:
+                            busy ||
+                                _phoneVerified ||
+                                _phoneSending ||
+                                _cooldownSeconds(OtpChannel.phone) > 0
                             ? null
-                            : () => _demoOtp(OtpChannel.phone),
-                        child: const Text('Unavailable'),
+                            : () => _requestOtp(OtpChannel.phone),
+                        child: Text(
+                          _phoneSending
+                              ? 'Sending…'
+                              : _sendCodeLabel(OtpChannel.phone),
+                        ),
                       ),
                     ),
                     validator: Validators.phone,
                   ),
-                  _demoStatus(_phoneDemoChecked, isEmail: false),
+                  _otpCodeField(OtpChannel.phone, busy),
+                  _otpStatus(OtpChannel.phone),
                   const SizedBox(height: 14),
                   PasswordField(
                     controller: _pw,
@@ -6802,7 +7192,13 @@ class _BookingsScreenState extends State<BookingsScreen> {
       if (!mounted) return;
       setState(() => _responding = null);
       await _load();
-      if (mounted) showSuccess(context, status == BookingStatus.accepted ? 'Booking accepted.' : 'Booking rejected.');
+      if (mounted)
+        showSuccess(
+          context,
+          status == BookingStatus.accepted
+              ? 'Booking accepted.'
+              : 'Booking rejected.',
+        );
     } on ServiceException catch (e) {
       if (!mounted) return;
       setState(() => _responding = null);
@@ -6875,15 +7271,19 @@ class _BookingsScreenState extends State<BookingsScreen> {
         itemBuilder: (_, i) {
           final b = shown[i];
           final (label, color) = _statusStyle(b.status);
-          final heading = _isTutor ? (b.studentName ?? 'Student') : b.tutor.name;
+          final heading = _isTutor
+              ? (b.studentName ?? 'Student')
+              : b.tutor.name;
           return InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: _isTutor ? null : () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => TutorProfileScreen(b.tutor),
-              ),
-            ),
+            onTap: _isTutor
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => TutorProfileScreen(b.tutor),
+                    ),
+                  ),
             child: Ink(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -6918,7 +7318,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                                 fontSize: 13,
                               ),
                             ),
-                  if (b.note != null && b.note!.isNotEmpty)
+                            if (b.note != null && b.note!.isNotEmpty)
                               Text(
                                 '${_isTutor ? 'Student' : 'Your'} message: ${b.note}',
                                 maxLines: 1,
@@ -6957,21 +7357,39 @@ class _BookingsScreenState extends State<BookingsScreen> {
                       alignment: Alignment.centerLeft,
                       child: Padding(
                         padding: const EdgeInsets.only(top: 8),
-                        child: Text('Tutor response: ${b.tutorResponse}', style: const TextStyle(color: C.muted)),
+                        child: Text(
+                          'Tutor response: ${b.tutorResponse}',
+                          style: const TextStyle(color: C.muted),
+                        ),
                       ),
                     ),
                   if (_isTutor && b.status == BookingStatus.pending)
                     _responding == b.id
                         ? const Padding(
                             padding: EdgeInsets.all(12),
-                            child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                            child: SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
                           )
                         : Row(
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
-                              TextButton(onPressed: () => _respond(b, BookingStatus.rejected), child: const Text('Reject', style: TextStyle(color: C.danger))),
+                              TextButton(
+                                onPressed: () =>
+                                    _respond(b, BookingStatus.rejected),
+                                child: const Text(
+                                  'Reject',
+                                  style: TextStyle(color: C.danger),
+                                ),
+                              ),
                               const SizedBox(width: 8),
-                              FilledButton.tonal(onPressed: () => _respond(b, BookingStatus.accepted), child: const Text('Accept')),
+                              FilledButton.tonal(
+                                onPressed: () =>
+                                    _respond(b, BookingStatus.accepted),
+                                child: const Text('Accept'),
+                              ),
                             ],
                           ),
                   if (!_isTutor && b.status == BookingStatus.pending)
@@ -7023,7 +7441,10 @@ class _BookingsScreenState extends State<BookingsScreen> {
             ),
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
-              child: Text('Booking requests and tutor responses are saved to your account.', style: TextStyle(color: C.muted)),
+              child: Text(
+                'Booking requests and tutor responses are saved to your account.',
+                style: TextStyle(color: C.muted),
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
@@ -7266,17 +7687,17 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 class EditProfileScreen extends StatefulWidget {
   final UserProfile profile;
   final Tutor? tutorProfile;
-  final String? tutorImageKey;
-  final String? tutorImageUrl;
-  final ValueChanged<TutorProfileImage?>? onTutorImageChanged;
+  final String? profileImageKey;
+  final String? profileImageUrl;
+  final ValueChanged<TutorProfileImage?>? onProfileImageChanged;
 
   const EditProfileScreen(
     this.profile, {
     super.key,
     this.tutorProfile,
-    this.tutorImageKey,
-    this.tutorImageUrl,
-    this.onTutorImageChanged,
+    this.profileImageKey,
+    this.profileImageUrl,
+    this.onProfileImageChanged,
   });
 
   @override
@@ -7292,8 +7713,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late String? _area = widget.profile.area;
   late String? _grade = widget.profile.grade;
   late String? _teachingMode = widget.profile.teachingMode;
-  late String? _tutorImageKey = widget.tutorImageKey;
-  late String? _tutorImageUrl = widget.tutorImageUrl;
+  late String? _profileImageKey = widget.profileImageKey;
+  late String? _profileImageUrl = widget.profileImageUrl;
   final _imagePicker = ImagePicker();
   Uint8List? _selectedImageBytes;
   String? _selectedImageName;
@@ -7333,6 +7754,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         showError(context, 'Choose an image that is 5 MB or smaller.');
         return;
       }
+      if (!ApiTutorService._isSupportedProfileImage(bytes, selected.name)) {
+        showError(context, 'Choose a valid JPEG, PNG, or WebP image.');
+        return;
+      }
 
       setState(() {
         _selectedImageBytes = bytes;
@@ -7358,16 +7783,24 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       final image = await Services.tutors.uploadMyProfileImage(
         bytes: bytes,
         filename: _selectedImageName ?? 'profile-image',
+        isTutor: widget.profile.isTutor,
       );
-      widget.onTutorImageChanged?.call(image);
+      widget.onProfileImageChanged?.call(image);
       if (!mounted) return;
       setState(() {
-        _tutorImageKey = image.key;
-        _tutorImageUrl = image.url;
+        _profileImageKey = image.key;
+        _profileImageUrl = image.url;
         _selectedImageBytes = null;
         _selectedImageName = null;
       });
-      showSuccess(context, 'Profile image updated.');
+      if (image.cleanupWarning) {
+        showInfo(
+          context,
+          'Image updated, but its previous copy could not be removed. Please contact support.',
+        );
+      } else {
+        showSuccess(context, 'Profile image updated.');
+      }
     } on ServiceException catch (error) {
       if (mounted) showError(context, error.message);
     } catch (_) {
@@ -7380,15 +7813,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Future<void> _removeTutorImage() async {
-    if (_tutorImageKey == null || _saving || _imageBusy) return;
+    if (_profileImageKey == null || _saving || _imageBusy) return;
     setState(() => _imageBusy = true);
     try {
-      await Services.tutors.deleteMyProfileImage();
-      widget.onTutorImageChanged?.call(null);
+      await Services.tutors.deleteMyProfileImage(
+        isTutor: widget.profile.isTutor,
+      );
+      widget.onProfileImageChanged?.call(null);
       if (!mounted) return;
       setState(() {
-        _tutorImageKey = null;
-        _tutorImageUrl = null;
+        _profileImageKey = null;
+        _profileImageUrl = null;
         _selectedImageBytes = null;
         _selectedImageName = null;
       });
@@ -7454,7 +7889,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (widget.profile.isTutor) ...[
+                  if (widget.profile.isTutor || widget.profile.isStudent) ...[
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(16),
@@ -7480,8 +7915,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                 widget.profile.fullName,
                                 size: 76,
                                 imageUrl: _selectedImageBytes == null
-                                    ? _tutorImageUrl ??
-                                          tutorProfileImageUrl(_tutorImageKey)
+                                    ? _profileImageUrl ??
+                                          tutorProfileImageUrl(_profileImageKey)
                                     : null,
                                 imageBytes: _selectedImageBytes,
                               ),
@@ -7510,7 +7945,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                       ),
                                       label: Text(
                                         _selectedImageBytes == null
-                                            ? _tutorImageKey == null
+                                            ? _profileImageKey == null
                                                   ? 'Choose photo'
                                                   : 'Replace photo'
                                             : 'Choose another',
@@ -7535,7 +7970,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               label: const Text('Upload image'),
                             ),
                           ],
-                          if (_tutorImageKey != null) ...[
+                          if (_profileImageKey != null) ...[
                             const SizedBox(height: 4),
                             TextButton.icon(
                               onPressed: _imageBusy || _saving
@@ -7853,8 +8288,8 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   UserProfile? _profile;
   Tutor? _tutorProfile;
-  String? _tutorImageKey;
-  String? _tutorImageUrl;
+  String? _profileImageKey;
+  String? _profileImageUrl;
   String? _error;
   bool _loggingOut = false;
   int _loadRevision = 0;
@@ -7872,8 +8307,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       // Clear the prior account while auth/profile data is being reloaded.
       _profile = null;
       _tutorProfile = null;
-      _tutorImageKey = null;
-      _tutorImageUrl = null;
+      _profileImageKey = null;
+      _profileImageUrl = null;
     });
 
     try {
@@ -7885,8 +8320,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       setState(() {
         _profile = p;
         _tutorProfile = tutor;
-        _tutorImageKey = tutor?.profileImageKey;
-        _tutorImageUrl = tutor?.profileImageUrl;
+        _profileImageKey = p.isTutor
+            ? tutor?.profileImageKey
+            : p.profileImageKey;
+        _profileImageUrl = p.isTutor
+            ? tutor?.profileImageUrl
+            : p.profileImageUrl;
       });
     } on ServiceException catch (e) {
       if (!mounted || revision != _loadRevision) return;
@@ -7909,13 +8348,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         builder: (_) => EditProfileScreen(
           profile,
           tutorProfile: _tutorProfile,
-          tutorImageKey: _tutorImageKey,
-          tutorImageUrl: _tutorImageUrl,
-          onTutorImageChanged: (image) {
+          profileImageKey: _profileImageKey,
+          profileImageUrl: _profileImageUrl,
+          onProfileImageChanged: (image) {
             if (!mounted) return;
             setState(() {
-              _tutorImageKey = image?.key;
-              _tutorImageUrl = image?.url;
+              _profileImageKey = image?.key;
+              _profileImageUrl = image?.url;
             });
           },
         ),
@@ -8032,10 +8471,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Avatar(
                       p.fullName,
                       size: 88,
-                      imageUrl: isTutor
-                          ? _tutorImageUrl ??
-                                tutorProfileImageUrl(_tutorImageKey)
-                          : null,
+                      imageUrl:
+                          _profileImageUrl ??
+                          tutorProfileImageUrl(_profileImageKey),
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -8211,6 +8649,9 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   List<Tutor>? _top;
+  List<TutorRecommendation>? _recommendations;
+  String? _recommendationError;
+  bool _isStudent = false;
   String _firstName = 'there';
   String? _error;
 
@@ -8223,15 +8664,43 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _load() async {
     setState(() {
       _top = null;
+      _recommendations = null;
+      _recommendationError = null;
       _error = null;
     });
     try {
       final profile = await Services.profile.getProfile();
-      final top = await Services.tutors.topRated();
+      List<Tutor>? top;
+      String? topError;
+      try {
+        top = await Services.tutors.topRated();
+      } on ServiceException catch (error) {
+        topError = error.message;
+      } catch (error) {
+        debugPrint('Unexpected top-rated tutor error: $error');
+        topError = 'Tutors could not be loaded. Please try again.';
+      }
+      List<TutorRecommendation>? recommendations;
+      String? recommendationError;
+      if (profile.isStudent) {
+        try {
+          recommendations = await Services.tutors.recommendations();
+        } on ServiceException catch (error) {
+          recommendationError = error.message;
+        } catch (error) {
+          debugPrint('Unexpected recommendation error: $error');
+          recommendationError =
+              'Recommendations could not be loaded. Please try again.';
+        }
+      }
       if (!mounted) return;
       setState(() {
         _firstName = profile.fullName.split(' ').first;
         _top = top;
+        _isStudent = profile.isStudent;
+        _recommendations = recommendations;
+        _recommendationError = recommendationError;
+        _error = topError;
       });
     } on ServiceException catch (e) {
       if (!mounted) return;
@@ -8317,7 +8786,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Matched to you',
+                            'Personalized matches',
                             style: TextStyle(
                               color: Colors.white,
                               fontSize: 20,
@@ -8326,7 +8795,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 6),
                           const Text(
-                            'Tutor suggestions are based on profile details. AI-powered matching is not available yet.',
+                            'Recommendations use your study preferences and tutor profile details, including ratings and reviews.',
                             style: TextStyle(
                               color: Colors.white70,
                               height: 1.35,
@@ -8350,6 +8819,63 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
+              if (_isStudent) ...[
+                const SizedBox(height: 24),
+                const SectionTitle('Recommended for you'),
+                const SizedBox(height: 6),
+                const Text(
+                  'Ranked using your saved class, area, and lesson preferences, alongside tutor ratings and reviews.',
+                  style: TextStyle(color: C.muted, height: 1.35),
+                ),
+                const SizedBox(height: 12),
+                if (_recommendationError != null)
+                  SizedBox(
+                    height: 220,
+                    child: ErrorView(
+                      message: _recommendationError!,
+                      onRetry: _load,
+                    ),
+                  )
+                else if (_recommendations == null)
+                  const SizedBox(
+                    height: 120,
+                    child: LoadingView(label: 'Finding suitable tutors…'),
+                  )
+                else if (_recommendations!.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Text(
+                      'No available tutors match your profile yet. Try tutor search to explore more options.',
+                      style: TextStyle(color: C.muted, height: 1.4),
+                    ),
+                  )
+                else
+                  for (final recommendation in _recommendations!)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TutorCard(
+                            recommendation.tutor,
+                            badge:
+                                '${recommendation.score.toStringAsFixed(0)}% match',
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                            child: Text(
+                              recommendation.reasons.join(' · '),
+                              style: const TextStyle(
+                                color: C.muted,
+                                fontSize: 12,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+              ],
               const SizedBox(height: 24),
               const SectionTitle('Subjects'),
               const SizedBox(height: 12),

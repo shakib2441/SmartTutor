@@ -101,7 +101,8 @@ function createTutorProfileHandler(pool) {
                  RETURNING id, user_id, name, subject, class_level,
                            location, monthly_fee, rating, is_available,
                            education, experience_years, intro_video_url,
-                           profile_image_key, latitude, longitude`,
+                           profile_image_key, profile_image_url,
+                           latitude, longitude`,
                 [
                     userId,
                     full_name,

@@ -51,7 +51,11 @@ void main() {
   }
 
   Future<void> openEditScreen(WidgetTester tester) async {
-    final editButton = find.text(RegExp(r'Edit (student|tutor) profile'));
+    final editButton = find.byWidgetPredicate(
+      (widget) =>
+          widget is Text &&
+          RegExp(r'Edit (student|tutor) profile').hasMatch(widget.data ?? ''),
+    );
     await tester.scrollUntilVisible(
       editButton,
       220,
@@ -72,19 +76,29 @@ void main() {
       expect(find.text('Grade level'), findsOneWidget);
       expect(find.text('Learning profile'), findsOneWidget);
       expect(find.text('Teaching profile'), findsNothing);
+      expect(find.text('Your learning details and student account'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Upload documents'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Upload documents'), findsOneWidget);
       expect(find.text('Subject'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Account details'),
+        -220,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Account details'), findsOneWidget);
       expect(find.text('sara@example.com'), findsOneWidget);
       expect(find.text('+880 1712345678'), findsOneWidget);
-      expect(find.text('Your learning details and student account'), findsOneWidget);
 
       await openEditScreen(tester);
 
       expect(find.text('Edit student profile'), findsOneWidget);
       expect(find.text('Grade level'), findsOneWidget);
-      expect(find.text('Profile photo'), findsNothing);
-      expect(find.text('Choose photo'), findsNothing);
+      expect(find.text('Profile photo'), findsOneWidget);
+      expect(find.text('Choose photo'), findsOneWidget);
       expect(find.text('Upload image'), findsNothing);
       expect(find.text('Remove image'), findsNothing);
       expect(find.text('Teaching mode'), findsNothing);
@@ -107,6 +121,11 @@ void main() {
       expect(find.text('Learning profile'), findsNothing);
       expect(find.text('Experience'), findsOneWidget);
       expect(find.text('Your teaching details and tutor profile photo'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Account details'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Account details'), findsOneWidget);
       expect(find.text('tola@example.com'), findsOneWidget);
       expect(find.text('+880 1712345678'), findsOneWidget);
@@ -184,7 +203,8 @@ void main() {
 
       await openEditScreen(tester);
       expect(find.text('Edit student profile'), findsOneWidget);
-      expect(find.text('Profile photo'), findsNothing);
+      expect(find.text('Profile photo'), findsOneWidget);
+      expect(find.text('Choose photo'), findsOneWidget);
     },
   );
 }

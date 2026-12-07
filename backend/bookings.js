@@ -9,7 +9,7 @@ function createBookingHandlers(pool) {
                     b.requested_time, b.message, b.status, b.tutor_response,
                     b.created_at, b.updated_at, s.full_name AS student_name,
                     t.name AS tutor_name, t.location, t.monthly_fee,
-                    t.profile_image_key
+                    t.profile_image_key, t.profile_image_url
              FROM bookings b
              JOIN users s ON s.id = b.student_user_id
              JOIN tutors t ON t.id = b.tutor_id
@@ -177,7 +177,7 @@ function createBookingHandlers(pool) {
                                 b.requested_time, b.message, b.status, b.tutor_response,
                                 b.created_at, b.updated_at, s.full_name AS student_name,
                                 t.name AS tutor_name, t.location, t.monthly_fee,
-                                t.profile_image_key
+                                t.profile_image_key, t.profile_image_url
                          FROM bookings b JOIN users s ON s.id = b.student_user_id
                          JOIN tutors t ON t.id = b.tutor_id
                          WHERE b.student_user_id = $1 ORDER BY b.created_at DESC`, [userId]
@@ -188,7 +188,7 @@ function createBookingHandlers(pool) {
                                 b.requested_time, b.message, b.status, b.tutor_response,
                                 b.created_at, b.updated_at, s.full_name AS student_name,
                                 t.name AS tutor_name, t.location, t.monthly_fee,
-                                t.profile_image_key
+                                t.profile_image_key, t.profile_image_url
                          FROM bookings b JOIN users s ON s.id = b.student_user_id
                          JOIN tutors t ON t.id = b.tutor_id
                          WHERE t.user_id = $1 ORDER BY b.created_at DESC`, [userId]

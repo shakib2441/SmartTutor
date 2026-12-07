@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#12324a">
+    <title>SmartTutor | Sass UI demo</title>
+    <link rel="stylesheet" href="dist/styles.css">
+  </head>
+  <body>
+    <main class="page">
+      <nav class="topbar" aria-label="Main navigation">
+        <a class="brand" href="#" aria-label="SmartTutor home">
+          <span class="brand__mark" aria-hidden="true">S</span>
+          <span>SmartTutor</span>
+        </a>
+        <a class="topbar__link" href="#find-a-tutor">Find a tutor</a>
+      </nav>
+
+      <section class="welcome" aria-labelledby="welcome-title">
+        <div class="welcome__copy">
+          <p class="eyebrow">LEARN WITH CONFIDENCE</p>
+          <h1 id="welcome-title">The right tutor makes <span>all the difference.</span></h1>
+          <p class="welcome__text">
+            Connect with trusted teachers and make your next learning goal feel closer.
+          </p>
+          <a class="button button--primary" href="#find-a-tutor">Explore tutors</a>
+        </div>
+
+        <article class="tutor-card" aria-label="Featured tutor">
+          <div class="tutor-card__top">
+            <div class="avatar" aria-hidden="true">AR</div>
+            <span class="badge"><span class="badge__dot"></span> Available</span>
+          </div>
+          <p class="eyebrow">FEATURED TEACHER</p>
+          <h2>Amina Rahman</h2>
+          <p class="tutor-card__subject">Mathematics · Chattogram</p>
+          <div class="tutor-card__bottom">
+            <span><strong>৳3,500</strong> / month</span>
+            <span class="rating" aria-label="Rated 4.9 out of 5">★ 4.9</span>
+          </div>
+        </article>
+      </section>
+
+      <section class="search-panel" id="find-a-tutor" aria-labelledby="search-title">
+        <div class="search-panel__heading">
+          <div>
+            <p class="eyebrow">GET STARTED</p>
+            <h2 id="search-title">Find your learning match</h2>
+          </div>
+          <span class="search-panel__hint">A little detail helps us get it right.</span>
+        </div>
+        <form class="search-form">
+          <label class="field">
+            <span>Subject</span>
+            <select name="subject">
+              <option>Mathematics</option>
+              <option>Physics</option>
+              <option>English</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Your area</span>
+            <input name="area" type="text" placeholder="e.g. Agrabad">
+          </label>
+          <button class="button button--primary" type="button">Search tutors</button>
+        </form>
+      </section>
+
+      <footer class="footer">A small Sass styling demo for SmartTutor.</footer>
+    </main>
+  </body>
+</html>

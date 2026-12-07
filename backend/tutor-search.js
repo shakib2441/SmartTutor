@@ -273,6 +273,7 @@ function createTutorSearchHandler(pool) {
                     t.experience_years,
                     t.intro_video_url,
                     t.profile_image_key,
+                    t.profile_image_url,
                     t.latitude,
                     t.longitude,
                     u.teaching_mode,

@@ -46,9 +46,15 @@ void main() {
     expect(find.text('No upcoming bookings'), findsOneWidget);
 
     bookings.listError = const ServiceException('Bookings unavailable');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open(tester, 'student');
+    expect(find.text('Bookings unavailable'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+
+    bookings.listError = null;
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
-    expect(find.text('Bookings unavailable'), findsOneWidget);
+    expect(find.text('No upcoming bookings'), findsOneWidget);
   });
 
   testWidgets('student sees pending request and can cancel it', (tester) async {
@@ -156,5 +162,5 @@ class _TestAuthService implements AuthService {
   @override
   Future<void> requestOtp({required OtpChannel channel, required String target}) async {}
   @override
-  Future<bool> confirmOtp({required OtpChannel channel, required String code}) async => true;
+  Future<bool> confirmOtp({required OtpChannel channel, required String target, required String code}) async => true;
 }

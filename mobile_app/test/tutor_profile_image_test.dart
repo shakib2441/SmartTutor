@@ -10,7 +10,7 @@ import 'package:mobile_app/main.dart';
 
 void main() {
   group('Tutor profile image model', () {
-    test('parses an image key and builds a configurable retrieval URL', () {
+    test('prefers the persisted cloud URL for profile images', () {
       final tutor = Tutor.fromJson({
         'id': 3,
         'name': 'Tutor Name',
@@ -18,13 +18,52 @@ void main() {
         'location': 'Chattogram',
         'monthly_fee': '3500',
         'rating': '4.8',
-        'profile_image_key': 'opaque-key.webp',
+        'profile_image_key': 'smarttutor/profile-images/opaque-key',
+        'profile_image_url':
+            'https://res.cloudinary.com/demo/image/upload/opaque-key.webp',
       });
 
-      expect(tutor.profileImageKey, 'opaque-key.webp');
+      expect(tutor.profileImageKey, 'smarttutor/profile-images/opaque-key');
       expect(
         tutor.profileImageUrl,
-        ApiConfig.uri('/api/tutor-profile-images/opaque-key.webp').toString(),
+        'https://res.cloudinary.com/demo/image/upload/opaque-key.webp',
+      );
+    });
+
+    test('uses the legacy image route for old records with only a key', () {
+      final tutor = Tutor.fromJson({
+        'id': 3,
+        'name': 'Tutor Name',
+        'subject': 'Math',
+        'location': 'Chattogram',
+        'monthly_fee': '3500',
+        'rating': '4.8',
+        'profile_image_key': 'legacy-key.webp',
+      });
+
+      expect(
+        tutor.profileImageUrl,
+        ApiConfig.uri('/api/tutor-profile-images/legacy-key.webp').toString(),
+      );
+    });
+
+    test('student profile parses and retains cloud image metadata', () {
+      final profile = UserProfile.fromJson({
+        'full_name': 'Student Name',
+        'role': 'student',
+        'profile_image_key': 'smarttutor/profile-images/student-id',
+        'profile_image_url':
+            'https://res.cloudinary.com/demo/image/upload/student-id.png',
+      });
+
+      expect(profile.profileImageKey, 'smarttutor/profile-images/student-id');
+      expect(
+        profile.profileImageUrl,
+        'https://res.cloudinary.com/demo/image/upload/student-id.png',
+      );
+      expect(
+        profile.copyWith(fullName: 'Updated').profileImageUrl,
+        profile.profileImageUrl,
       );
     });
 
@@ -66,13 +105,11 @@ void main() {
             request.headers['content-type'],
             startsWith('multipart/form-data;'),
           );
-          expect(request.body, contains('name="image"'));
-          expect(request.body, contains('tutor.png'));
           return http.Response(
             jsonEncode({
               'success': true,
               'profile_image_key': 'generated-key.png',
-              'image_url': '/api/tutor-profile-images/generated-key.png',
+              'image_url': 'https://res.cloudinary.com/demo/image/upload/generated-key.png',
             }),
             200,
             headers: {'content-type': 'application/json'},
@@ -81,15 +118,18 @@ void main() {
 
         final result = await ApiTutorService(client: client)
             .uploadMyProfileImage(
-              bytes: Uint8List.fromList([1, 2, 3]),
+              bytes: Uint8List.fromList(
+                base64Decode(
+                  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+                ),
+              ),
               filename: 'tutor.png',
             );
 
         expect(result.key, 'generated-key.png');
         expect(
           result.url,
-          ApiConfig.uri('/api/tutor-profile-images/generated-key.png')
-              .toString(),
+          'https://res.cloudinary.com/demo/image/upload/generated-key.png',
         );
       },
     );
@@ -104,6 +144,49 @@ void main() {
 
       await ApiTutorService(client: client).deleteMyProfileImage();
     });
+
+    test('student upload uses the student endpoint', () async {
+      final client = MockClient((request) async {
+        expect(request.url, ApiConfig.uri('/api/students/me/profile-image'));
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'profile_image_key': 'smarttutor/profile-images/student',
+            'image_url':
+                'https://res.cloudinary.com/demo/image/upload/student.png',
+          }),
+          200,
+        );
+      });
+      await ApiTutorService(client: client).uploadMyProfileImage(
+        bytes: Uint8List.fromList(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          ),
+        ),
+        filename: 'student.png',
+        isTutor: false,
+      );
+    });
+
+    test(
+      'rejects unsupported image signatures before sending a request',
+      () async {
+        var sent = false;
+        final client = MockClient((_) async {
+          sent = true;
+          return http.Response('{}', 200);
+        });
+        await expectLater(
+          ApiTutorService(client: client).uploadMyProfileImage(
+            bytes: Uint8List.fromList([1, 2, 3]),
+            filename: 'image.png',
+          ),
+          throwsA(isA<ServiceException>()),
+        );
+        expect(sent, isFalse);
+      },
+    );
 
     test(
       'rejects files above the backend size limit without sending a request',

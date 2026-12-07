@@ -1,0 +1,6 @@
+ALTER TABLE tutors
+ADD COLUMN IF NOT EXISTS profile_image_url TEXT NULL;
+
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS profile_image_key TEXT NULL,
+ADD COLUMN IF NOT EXISTS profile_image_url TEXT NULL;

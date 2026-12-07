@@ -1,0 +1,10 @@
+{
+  "name": "smarttutor-sass-demo",
+  "private": true,
+  "scripts": {
+    "build": "sass --no-source-map src/styles.scss dist/styles.css"
+  },
+  "devDependencies": {
+    "sass": "^1.89.2"
+  }
+}
