@@ -17,6 +17,9 @@ function createCloudinaryProfileImageStorage({
     fetchImpl = globalThis.fetch,
     now = () => Math.floor(Date.now() / 1000),
 } = {}) {
+    cloudName = typeof cloudName === 'string' ? cloudName.trim() : '';
+    apiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    apiSecret = typeof apiSecret === 'string' ? apiSecret.trim() : '';
     const configured = Boolean(cloudName && apiKey && apiSecret);
     const normalizedFolder = folder.replace(/^\/+|\/+$/g, '');
 
@@ -108,12 +111,54 @@ function createCloudinaryProfileImageStorage({
         }
     }
 
+    async function remove(publicId) {
+        requireConfiguration();
+        if (typeof publicId !== 'string' || !publicId.startsWith(`${normalizedFolder}/`)) {
+            throw Object.assign(new Error('Invalid cloud image reference.'), {
+                code: 'INVALID_IMAGE_REFERENCE',
+            });
+        }
+
+        const timestamp = now();
+        const params = { public_id: publicId, timestamp: String(timestamp) };
+        const body = new URLSearchParams({
+            api_key: apiKey,
+            public_id: publicId,
+            timestamp: String(timestamp),
+            signature: signature(params),
+        });
+        let response;
+        try {
+            response = await fetchImpl(
+                `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/destroy`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body,
+                    signal: AbortSignal.timeout(15000),
+                }
+            );
+        } catch {
+            throw Object.assign(new Error('Cloud image provider is unavailable.'), {
+                code: 'CLOUD_STORAGE_FAILED',
+            });
+        }
+
+        const data = await readProviderResponse(response);
+        if (!['ok', 'not found'].includes(data.result)) {
+            throw Object.assign(new Error('Cloud image provider could not remove the image.'), {
+                code: 'CLOUD_STORAGE_FAILED',
+            });
+        }
+        return data.result === 'ok';
+    }
+
     return {
         isConfigured: () => configured,
 
         async upload(buffer) {
-            const { buffer: normalized, format } = await prepareImage(buffer);
             requireConfiguration();
+            const { buffer: normalized, format } = await prepareImage(buffer);
             const timestamp = now();
             const publicId = crypto.randomUUID();
             const params = {
@@ -142,61 +187,36 @@ function createCloudinaryProfileImageStorage({
             }
 
             const data = await readProviderResponse(response);
-            const expectedPrefix = `https://res.cloudinary.com/${cloudName}/image/upload/`;
+            const expectedPublicId = `${normalizedFolder}/${publicId}`;
+            let secureUrl;
+            try {
+                secureUrl = new URL(data?.secure_url);
+            } catch {
+                secureUrl = null;
+            }
             if (
-                data.public_id !== `${normalizedFolder}/${publicId}` ||
-                typeof data.secure_url !== 'string' ||
-                !data.secure_url.startsWith(expectedPrefix)
+                !data ||
+                typeof data !== 'object' ||
+                Array.isArray(data) ||
+                data.public_id !== expectedPublicId ||
+                !secureUrl ||
+                secureUrl.origin !== 'https://res.cloudinary.com' ||
+                !secureUrl.pathname.startsWith(`/${cloudName}/image/upload/`)
             ) {
+                try {
+                    await remove(expectedPublicId);
+                } catch {
+                    console.error('Could not clean up an invalid Cloudinary upload response.');
+                }
                 throw Object.assign(new Error('Cloud image provider response was invalid.'), {
                     code: 'CLOUD_STORAGE_FAILED',
                 });
             }
 
-            return { publicId: data.public_id, url: data.secure_url };
+            return { publicId: data.public_id, url: secureUrl.toString() };
         },
 
-        async remove(publicId) {
-            requireConfiguration();
-            if (typeof publicId !== 'string' || !publicId.startsWith(`${normalizedFolder}/`)) {
-                throw Object.assign(new Error('Invalid cloud image reference.'), {
-                    code: 'INVALID_IMAGE_REFERENCE',
-                });
-            }
-
-            const timestamp = now();
-            const params = { public_id: publicId, timestamp: String(timestamp) };
-            const body = new URLSearchParams({
-                api_key: apiKey,
-                public_id: publicId,
-                timestamp: String(timestamp),
-                signature: signature(params),
-            });
-            let response;
-            try {
-                response = await fetchImpl(
-                    `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/destroy`,
-                    {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body,
-                        signal: AbortSignal.timeout(15000),
-                    }
-                );
-            } catch {
-                throw Object.assign(new Error('Cloud image provider is unavailable.'), {
-                    code: 'CLOUD_STORAGE_FAILED',
-                });
-            }
-
-            const data = await readProviderResponse(response);
-            if (!['ok', 'not found'].includes(data.result)) {
-                throw Object.assign(new Error('Cloud image provider could not remove the image.'), {
-                    code: 'CLOUD_STORAGE_FAILED',
-                });
-            }
-            return data.result === 'ok';
-        },
+        remove,
     };
 }
 

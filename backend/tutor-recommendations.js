@@ -67,8 +67,12 @@ function scoreTutor(tutor, preferences) {
     }
 
     if (preferences.classLevel) {
-        const match = normalizeText(tutor.class_level) ===
-            normalizeText(preferences.classLevel) ? 1 : 0;
+        const taughtLevels = typeof tutor.class_level === 'string'
+            ? tutor.class_level.split(',').map(normalizeText)
+            : [];
+        const match = taughtLevels.includes(
+            normalizeText(preferences.classLevel)
+        ) ? 1 : 0;
         addMatch('classLevel', match, match ? `Teaches ${preferences.classLevel}` : null);
     }
 

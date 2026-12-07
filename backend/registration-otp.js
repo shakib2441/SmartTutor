@@ -7,15 +7,7 @@ const EMAIL_CHANNEL = {
     where: 'LOWER(email) = LOWER($1)',
     lock: 'registration-email-otp',
 };
-const PHONE_CHANNEL = {
-    name: 'phone',
-    table: 'phone_otp_codes',
-    column: 'phone',
-    where: 'phone = $1',
-    lock: 'registration-phone-otp',
-};
 
-class SmsConfigurationError extends Error {}
 class EmailConfigurationError extends Error {}
 
 function retryAfterSeconds(timestamp, intervalMs) {
@@ -25,20 +17,6 @@ function retryAfterSeconds(timestamp, intervalMs) {
 
 function normalizeEmail(email) {
     return typeof email === 'string' ? email.trim().toLowerCase() : '';
-}
-
-function normalizePhone(phone) {
-    if (typeof phone !== 'string') return null;
-
-    const input = phone.trim();
-    if (!/^[+\d\s-]+$/.test(input)) return null;
-    let digits = input.replace(/\D/g, '');
-    if (digits.startsWith('00880')) digits = digits.slice(5);
-    else if (digits.startsWith('880')) digits = digits.slice(3);
-    if (digits.startsWith('0')) digits = digits.slice(1);
-
-    if (!/^1[3-9]\d{8}$/.test(digits)) return null;
-    return { local: digits, e164: `+880${digits}` };
 }
 
 function hashOtp(secret, target, code) {
@@ -55,76 +33,23 @@ function hashesMatch(expectedHash, submittedHash) {
         crypto.timingSafeEqual(expected, submitted);
 }
 
-function createTwilioSmsSender(
-    env = process.env,
-    fetchImpl = globalThis.fetch
-) {
-    return async ({ to, code }) => {
-        const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } =
-            env;
-        if (
-            !TWILIO_ACCOUNT_SID ||
-            !TWILIO_AUTH_TOKEN ||
-            !TWILIO_FROM_NUMBER
-        ) {
-            throw new SmsConfigurationError('SMS provider is not configured.');
-        }
-        if (typeof fetchImpl !== 'function') {
-            throw new Error('SMS provider HTTP client is unavailable.');
-        }
-
-        const credentials = Buffer.from(
-            `${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`
-        ).toString('base64');
-        const body = new URLSearchParams({
-            To: to,
-            From: TWILIO_FROM_NUMBER,
-            Body: `Your SmartTutor verification code is ${code}. It expires in 5 minutes.`,
-        });
-        const response = await fetchImpl(
-            `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(TWILIO_ACCOUNT_SID)}/Messages.json`,
-            {
-                method: 'POST',
-                headers: {
-                    Authorization: `Basic ${credentials}`,
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                },
-                body,
-            }
-        );
-        if (!response.ok) {
-            throw new Error('SMS provider rejected the delivery request.');
-        }
-    };
-}
-
 function createRegistrationOtpHandlers({
     pool,
     sendEmail,
-    sendSms,
     secret,
     emailHash = (email, code) => hashOtp(secret, email, code),
 }) {
     async function requestCode(channel, req, res) {
-        const email = channel === EMAIL_CHANNEL
-            ? normalizeEmail(req.body?.email)
-            : null;
-        const phone = channel === PHONE_CHANNEL
-            ? normalizePhone(req.body?.phone)
-            : null;
-        const target = channel === EMAIL_CHANNEL ? email : phone?.e164;
+        const email = normalizeEmail(req.body?.email);
+        const target = email;
 
         if (
-            (channel === EMAIL_CHANNEL &&
-                (!email || email.length > 255 ||
-                    !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email))) ||
-            (channel === PHONE_CHANNEL && !phone)
+            !email || email.length > 255 ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)
         ) {
             return res.status(400).json({
                 success: false,
-                message: channel === EMAIL_CHANNEL
-                    ? 'Please provide a valid email address.'
-                    : 'Please provide a valid Bangladesh mobile number.',
+                message: 'Please provide a valid email address.',
             });
         }
 
@@ -179,35 +104,20 @@ function createRegistrationOtpHandlers({
                     ),
                 };
             } else {
-                const existing = channel === EMAIL_CHANNEL
-                    ? await client.query(
-                        'SELECT 1 FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1',
-                        [email]
-                    )
-                    : await client.query(
-                        `SELECT 1
-                         FROM users
-                         WHERE RIGHT(
-                             regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'),
-                             10
-                         ) = $1
-                         LIMIT 1`,
-                        [phone.local]
-                    );
+                const existing = await client.query(
+                    'SELECT 1 FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1',
+                    [email]
+                );
 
                 if (existing.rows.length) {
                     rejection = {
                         status: 409,
-                        message: channel === EMAIL_CHANNEL
-                            ? 'This email is already registered.'
-                            : 'This phone number is already registered.',
+                        message: 'This email is already registered.',
                     };
                 } else {
                     code = String(crypto.randomInt(0, 1000000))
                         .padStart(6, '0');
-                    codeHash = channel === EMAIL_CHANNEL
-                        ? emailHash(email, code)
-                        : hashOtp(secret, phone.e164, code);
+                    codeHash = emailHash(email, code);
 
                     await client.query(
                         `UPDATE ${channel.table}
@@ -254,15 +164,11 @@ function createRegistrationOtpHandlers({
         }
 
         try {
-            if (channel === EMAIL_CHANNEL) {
-                await sendEmail({
-                    to: email,
-                    code,
-                    subject: 'SmartTutor email verification code',
-                });
-            } else {
-                await sendSms({ to: phone.e164, code });
-            }
+            await sendEmail({
+                to: email,
+                code,
+                subject: 'SmartTutor email verification code',
+            });
         } catch (error) {
             try {
                 await pool.query(
@@ -276,19 +182,13 @@ function createRegistrationOtpHandlers({
                 console.error('Failed to invalidate undelivered OTP.');
             }
             console.error(
-                channel === EMAIL_CHANNEL
-                    ? 'Email OTP delivery failed.'
-                    : 'SMS OTP delivery failed.'
+                'Email OTP delivery failed.'
             );
-            const notConfigured = channel === EMAIL_CHANNEL
-                ? error instanceof EmailConfigurationError
-                : error instanceof SmsConfigurationError;
+            const notConfigured = error instanceof EmailConfigurationError;
             return res.status(notConfigured ? 503 : 502).json({
                 success: false,
-                message: notConfigured && channel === EMAIL_CHANNEL
+                message: notConfigured
                     ? 'Email verification is not configured. Contact support.'
-                    : notConfigured
-                        ? 'SMS verification is not configured. Contact support.'
                     : 'Could not deliver the verification code. Please try again later.',
                 retry_after_seconds: 60,
             });
@@ -296,29 +196,21 @@ function createRegistrationOtpHandlers({
 
         return res.json({
             success: true,
-            message: channel === EMAIL_CHANNEL
-                ? 'A verification code has been sent to your email.'
-                : 'A verification code has been sent to your phone.',
+            message: 'A verification code has been sent to your email.',
         });
     }
 
     async function verifyCode(channel, req, res) {
-        const email = channel === EMAIL_CHANNEL
-            ? normalizeEmail(req.body?.email)
-            : null;
-        const phone = channel === PHONE_CHANNEL
-            ? normalizePhone(req.body?.phone)
-            : null;
-        const target = channel === EMAIL_CHANNEL ? email : phone?.e164;
+        const email = normalizeEmail(req.body?.email);
+        const target = email;
         const code = typeof req.body?.code === 'string'
             ? req.body.code.trim()
             : '';
 
         if (
             !target ||
-            (channel === EMAIL_CHANNEL &&
-                (email.length > 255 ||
-                    !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email))) ||
+            email.length > 255 ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) ||
             !/^\d{6}$/.test(code)
         ) {
             return res.status(400).json({
@@ -360,9 +252,7 @@ function createRegistrationOtpHandlers({
                 await client.query('ROLLBACK');
             } else {
                 const otp = found.rows[0];
-                const submittedHash = channel === EMAIL_CHANNEL
-                    ? emailHash(email, code)
-                    : hashOtp(secret, phone.e164, code);
+                const submittedHash = emailHash(email, code);
                 if (!hashesMatch(otp.code_hash, submittedHash)) {
                     const attempts = await client.query(
                         `UPDATE ${channel.table}
@@ -393,7 +283,7 @@ function createRegistrationOtpHandlers({
                     );
                     result = {
                         success: true,
-                        message: `${channel.name === 'email' ? 'Email' : 'Phone'} verified.`,
+                        message: 'Email verified.',
                     };
                     await client.query('COMMIT');
                 }
@@ -421,16 +311,11 @@ function createRegistrationOtpHandlers({
     return {
         requestEmail: (req, res) => requestCode(EMAIL_CHANNEL, req, res),
         verifyEmail: (req, res) => verifyCode(EMAIL_CHANNEL, req, res),
-        requestPhone: (req, res) => requestCode(PHONE_CHANNEL, req, res),
-        verifyPhone: (req, res) => verifyCode(PHONE_CHANNEL, req, res),
     };
 }
 
 module.exports = {
     createRegistrationOtpHandlers,
-    createTwilioSmsSender,
     normalizeEmail,
-    normalizePhone,
     EmailConfigurationError,
-    SmsConfigurationError,
 };

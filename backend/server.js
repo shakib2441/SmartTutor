@@ -9,6 +9,12 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { requireAuth } = require('./auth');
 const nodemailer = require('nodemailer');
+const {
+    FirebaseAdminConfigurationError,
+    FirebasePhoneVerificationError,
+    createFirebasePhoneTokenVerifier,
+} = require('./firebase-phone-auth');
+const { normalizePhone } = require('./phone-numbers');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -36,13 +42,16 @@ const { createTutorRecommendationsHandler } = require('./tutor-recommendations')
 const { createTutorAssistantHandler } = require('./tutor-assistant');
 const {
     createRegistrationOtpHandlers,
-    createTwilioSmsSender,
     EmailConfigurationError,
-    normalizePhone,
 } = require('./registration-otp');
 const {
     RegistrationVerificationError,
+    FirebasePhoneVerificationError: RegistrationFirebasePhoneVerificationError,
+    PhoneNumberMismatchError,
+    PhoneAlreadyRegisteredError,
+    TutorRegistrationProfileError,
     registerWithVerifiedOtps,
+    validateTutorRegistrationProfile,
 } = require('./registration-account');
 const {
     createUsernameAvailabilityHandler,
@@ -703,8 +712,8 @@ const registrationOtpHandlers = createRegistrationOtpHandlers({
             text: `Your SmartTutor verification code is ${code}. It expires in 5 minutes. Do not share this code with anyone.`,
         });
     },
-    sendSms: createTwilioSmsSender(),
 });
+const verifyFirebasePhoneToken = createFirebasePhoneTokenVerifier();
 
 app.post(
     '/api/auth/request-email-otp',
@@ -714,16 +723,6 @@ app.post(
     '/api/auth/verify-email-otp',
     registrationOtpHandlers.verifyEmail
 );
-app.post(
-    '/api/auth/request-phone-otp',
-    registrationOtpHandlers.requestPhone
-);
-app.post(
-    '/api/auth/verify-phone-otp',
-    registrationOtpHandlers.verifyPhone
-);
-
-
 /* =========================
    PASSWORD RESET APIs
 ========================= */
@@ -1084,6 +1083,10 @@ app.post('/api/auth/register', async (req, res) => {
             area,
             grade,
             teachingMode,
+            tutor_subjects,
+            tutor_class_levels,
+            monthly_fee,
+            firebase_phone_id_token,
         } = req.body;
 
         if (
@@ -1138,6 +1141,15 @@ app.post('/api/auth/register', async (req, res) => {
                 message: 'Please provide a valid phone number',
             });
         }
+        if (
+            typeof firebase_phone_id_token !== 'string' ||
+            !firebase_phone_id_token.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Firebase phone verification is required.',
+            });
+        }
 
         if (password.length < 8 || password.length > 72) {
             return res.status(400).json({
@@ -1160,6 +1172,24 @@ app.post('/api/auth/register', async (req, res) => {
             });
         }
 
+        let tutorProfile = null;
+        if (role === 'tutor') {
+            try {
+                tutorProfile = validateTutorRegistrationProfile({
+                    subject: tutor_subjects,
+                    classLevel: tutor_class_levels,
+                    monthlyFee: monthly_fee,
+                });
+            } catch (error) {
+                if (error instanceof TutorRegistrationProfileError) {
+                    return res.status(400).json({
+                        success: false,
+                        message: error.message,
+                    });
+                }
+                throw error;
+            }
+        }
 
         const passwordHash = await bcrypt.hash(password, 12);
         const user = await registerWithVerifiedOtps(pool, {
@@ -1167,14 +1197,15 @@ app.post('/api/auth/register', async (req, res) => {
             username: normalizedUsername,
             email: normalizedEmail,
             phone: phoneNumber.local,
-            phoneE164: phoneNumber.e164,
+            firebasePhoneIdToken: firebase_phone_id_token,
             passwordHash,
             role,
             area: normalizedArea,
             grade: typeof grade === 'string' ? grade : null,
             teachingMode:
                 typeof teachingMode === 'string' ? teachingMode : null,
-        });
+            tutorProfile,
+        }, verifyFirebasePhoneToken);
 
         const token = jwt.sign(
             { role: user.role },
@@ -1198,7 +1229,46 @@ app.post('/api/auth/register', async (req, res) => {
             return res.status(403).json({
                 success: false,
                 message:
-                    'Email and phone verification are required or have expired. Request new codes and verify both again.',
+                    'Email verification is required or has expired. Request a new email code and verify it again.',
+            });
+        }
+
+        if (
+            error instanceof RegistrationFirebasePhoneVerificationError ||
+            error instanceof FirebasePhoneVerificationError
+        ) {
+            return res.status(401).json({
+                success: false,
+                message: 'Firebase phone verification failed. Verify your phone and try again.',
+            });
+        }
+
+        if (error instanceof FirebaseAdminConfigurationError) {
+            console.error('Firebase Admin verification is not configured.');
+            return res.status(503).json({
+                success: false,
+                message: 'Phone verification is temporarily unavailable.',
+            });
+        }
+
+        if (error instanceof PhoneNumberMismatchError) {
+            return res.status(400).json({
+                success: false,
+                message: 'The verified phone number does not match the registration phone.',
+            });
+        }
+
+        if (error instanceof PhoneAlreadyRegisteredError) {
+            return res.status(409).json({
+                success: false,
+                message: error.message,
+            });
+        }
+
+        if (error instanceof TutorRegistrationProfileError) {
+            return res.status(400).json({
+                success: false,
+                message: error.message,
             });
         }
 

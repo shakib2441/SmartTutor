@@ -210,12 +210,24 @@ function createTutorSearchHandler(pool) {
 
             if (classLevel !== undefined) {
                 values.push(classLevel);
-                conditions.push(`t.class_level = $${values.length}`);
+                conditions.push(
+                    `EXISTS (
+                        SELECT 1
+                        FROM unnest(string_to_array(t.class_level, ',')) AS tutor_class_level(value)
+                        WHERE LOWER(TRIM(tutor_class_level.value)) = LOWER($${values.length})
+                    )`
+                );
             }
 
             if (subjectFilter !== undefined) {
                 values.push(subjectFilter);
-                conditions.push(`t.subject ILIKE $${values.length}`);
+                conditions.push(
+                    `EXISTS (
+                        SELECT 1
+                        FROM unnest(string_to_array(t.subject, ',')) AS tutor_subject(value)
+                        WHERE LOWER(TRIM(tutor_subject.value)) = LOWER($${values.length})
+                    )`
+                );
             }
 
             if (locationFilter !== undefined) {

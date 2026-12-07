@@ -162,5 +162,14 @@ class _TestAuthService implements AuthService {
   @override
   Future<void> requestOtp({required OtpChannel channel, required String target}) async {}
   @override
-  Future<bool> confirmOtp({required OtpChannel channel, required String target, required String code}) async => true;
+  Future<bool> confirmOtp({
+    required OtpChannel channel,
+    required String target,
+    required String code,
+  }) async => true;
+  @override
+  Future<String?> phoneVerificationIdToken({required String target}) async =>
+      null;
+  @override
+  Stream<String> get phoneVerificationUpdates => const Stream<String>.empty();
 }

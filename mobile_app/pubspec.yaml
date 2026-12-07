@@ -42,6 +42,8 @@ dependencies:
   geolocator: ^14.1.2
   socket_io_client: ^3.1.2
   image_picker: ^1.2.4
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
 
 dev_dependencies:
   flutter_test:

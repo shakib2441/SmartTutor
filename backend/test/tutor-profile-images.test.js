@@ -14,15 +14,21 @@ const { createTutorProfileImageHandlers } = require('../tutor-profile-images');
 const TEST_SECRET = 'test-secret-with-at-least-thirty-two-characters';
 const IMAGE_FOLDER = 'smarttutor/profile-images';
 
-async function setup(t, { failUpdate = false, failProvider = false } = {}) {
+async function setup(t, {
+    failUpdate = false,
+    failDeleteDatabase = false,
+    failProvider = false,
+    missingConfiguration = false,
+    tutorOwnerId = 42,
+} = {}) {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'smarttutor-image-test-'));
     const objects = new Map();
     const providerCalls = [];
     let providerFails = failProvider;
     const cloudStorage = createCloudinaryProfileImageStorage({
-        cloudName: 'smarttutor-test',
-        apiKey: 'test-api-key',
-        apiSecret: 'test-api-secret',
+        cloudName: missingConfiguration ? '' : 'smarttutor-test',
+        apiKey: missingConfiguration ? '' : 'test-api-key',
+        apiSecret: missingConfiguration ? '' : 'test-api-secret',
         fetchImpl: async (url, options) => {
             providerCalls.push({ url, options });
             if (providerFails) throw new Error('test network failure');
@@ -43,7 +49,12 @@ async function setup(t, { failUpdate = false, failProvider = false } = {}) {
     });
     const legacyStorage = createTutorProfileImageStorage({ directory });
     const profiles = {
-        tutor: { id: 9, profile_image_key: null, profile_image_url: null },
+        tutor: {
+            id: 9,
+            user_id: tutorOwnerId,
+            profile_image_key: null,
+            profile_image_url: null,
+        },
         student: { id: 42, profile_image_key: null, profile_image_url: null },
     };
     const pool = {
@@ -51,7 +62,9 @@ async function setup(t, { failUpdate = false, failProvider = false } = {}) {
             const role = sql.includes('tutors') ? 'tutor' : 'student';
             const profile = profiles[role];
             if (sql.includes('SELECT id, profile_image_key')) {
-                assert.deepEqual(values, [42]);
+                if (role === 'tutor' && profile.user_id !== values[0]) {
+                    return { rows: [] };
+                }
                 return { rows: [{ ...profile }] };
             }
             if (sql.includes('SET profile_image_key = $1')) {
@@ -61,6 +74,7 @@ async function setup(t, { failUpdate = false, failProvider = false } = {}) {
                 return { rows: [{ ...profile }] };
             }
             if (sql.includes('SET profile_image_key = NULL')) {
+                if (failDeleteDatabase) throw new Error('mock database failure');
                 profile.profile_image_key = null;
                 profile.profile_image_url = null;
                 return { rows: [{ id: profile.id }] };
@@ -164,6 +178,32 @@ test('authenticated tutor uploads to Cloudinary and persists its URL and public 
     assert.equal(app.providerCalls[0].url, 'https://api.cloudinary.com/v1_1/smarttutor-test/image/upload');
 });
 
+test('unlinked legacy tutor profiles and profiles owned by another user cannot be claimed', async (t) => {
+    const unlinked = await setup(t, { tutorOwnerId: null });
+    const unlinkedResponse = await upload(
+        unlinked.baseUrl,
+        unlinked.tokenFor('tutor', 42)
+    );
+    assert.equal(unlinkedResponse.status, 404);
+    assert.equal(unlinked.providerCalls.length, 0);
+    assert.equal(unlinked.profiles.tutor.profile_image_key, null);
+
+    const linked = await setup(t);
+    const otherOwnerResponse = await upload(
+        linked.baseUrl,
+        linked.tokenFor('tutor', 43)
+    );
+    assert.equal(otherOwnerResponse.status, 404);
+    assert.equal(linked.providerCalls.length, 0);
+    assert.equal(linked.profiles.tutor.profile_image_key, null);
+
+    const ownerResponse = await upload(
+        linked.baseUrl,
+        linked.tokenFor('tutor', 42)
+    );
+    assert.equal(ownerResponse.status, 200);
+});
+
 test('student images use the authenticated student record and remain role protected', async (t) => {
     const app = await setup(t);
     const response = await upload(app.baseUrl, app.tokenFor('student'), await pngImage(), {
@@ -203,6 +243,16 @@ test('unauthenticated uploads and unsupported MIME types are rejected', async (t
         app.tokenFor(),
         Buffer.alloc(5 * 1024 * 1024 + 1)
     )).status, 413);
+});
+
+test('missing Cloudinary configuration returns a safe unavailable response', async (t) => {
+    const app = await setup(t, { missingConfiguration: true });
+    const response = await upload(app.baseUrl, app.tokenFor());
+
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).success, false);
+    assert.equal(app.providerCalls.length, 0);
+    assert.equal(app.profiles.tutor.profile_image_key, null);
 });
 
 test('replacement uploads the new image before removing the old Cloudinary object', async (t) => {
@@ -249,6 +299,40 @@ test('database failure cleans up the newly uploaded cloud image', async (t) => {
     assert.equal(response.status, 500);
     assert.equal(app.objects.size, 0);
     assert.equal(app.profiles.tutor.profile_image_key, null);
+});
+
+test('database deletion failure preserves the profile image and cloud object', async (t) => {
+    const app = await setup(t, { failDeleteDatabase: true });
+    const image = await app.cloudStorage.upload(await pngImage());
+    app.profiles.tutor.profile_image_key = image.publicId;
+    app.profiles.tutor.profile_image_url = image.url;
+
+    const response = await fetch(`${app.baseUrl}/api/tutors/me/profile-image`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${app.tokenFor()}` },
+    });
+
+    assert.equal(response.status, 500);
+    assert.equal(app.profiles.tutor.profile_image_key, image.publicId);
+    assert.equal(app.objects.has(image.publicId), true);
+});
+
+test('cloud cleanup failure after deletion returns a warning without a broken profile reference', async (t) => {
+    const app = await setup(t);
+    const image = await app.cloudStorage.upload(await pngImage());
+    app.profiles.tutor.profile_image_key = image.publicId;
+    app.profiles.tutor.profile_image_url = image.url;
+    app.setProviderFails(true);
+
+    const response = await fetch(`${app.baseUrl}/api/tutors/me/profile-image`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${app.tokenFor()}` },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).cleanup_warning, true);
+    assert.equal(app.profiles.tutor.profile_image_key, null);
+    assert.equal(app.objects.has(image.publicId), true);
 });
 
 test('legacy local profile images remain retrievable while cloud URLs persist for new images', async (t) => {

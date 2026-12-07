@@ -229,8 +229,6 @@ function createTutorProfileImageHandlers(pool, cloudStorage, legacyStorage = nul
                 }
 
                 const oldKey = existing.rows[0].profile_image_key;
-                if (oldKey) await removeOldImage(oldKey);
-
                 const result = await pool.query(
                     `UPDATE ${profile.table}
                      SET profile_image_key = NULL, profile_image_url = NULL
@@ -247,11 +245,22 @@ function createTutorProfileImageHandlers(pool, cloudStorage, legacyStorage = nul
                     });
                 }
 
+                let cleanupWarning = false;
+                if (oldKey) {
+                    try {
+                        await removeOldImage(oldKey);
+                    } catch (error) {
+                        cleanupWarning = true;
+                        console.error('Could not remove deleted profile image:', error.message);
+                    }
+                }
+
                 return res.status(200).json({
                     success: true,
                     profile_image_key: null,
                     profile_image_url: null,
                     image_url: null,
+                    cleanup_warning: cleanupWarning,
                 });
             } catch (error) {
                 if (error.code === 'CLOUD_STORAGE_NOT_CONFIGURED') {

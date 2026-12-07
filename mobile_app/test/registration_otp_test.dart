@@ -18,7 +18,7 @@ void main() {
     Services.auth = originalAuth;
   });
 
-  testWidgets('email and phone OTP inputs verify independently', (
+  testWidgets('email and Firebase phone OTP inputs verify independently', (
     tester,
   ) async {
     await _openRegistration(tester);
@@ -62,7 +62,7 @@ void main() {
     'delivery failures are shown without claiming the code was sent',
     (tester) async {
       auth.requestFailure = const ServiceException(
-        'SMS verification is not configured. Contact support.',
+        'Phone Authentication is not enabled for this Firebase project.',
       );
       await _openRegistration(tester);
       await tester.enterText(find.byType(TextFormField).at(4), '1712345678');
@@ -72,13 +72,34 @@ void main() {
       await tester.pump();
 
       expect(
-        find.text('SMS verification is not configured. Contact support.'),
+        find.text(
+          'Phone Authentication is not enabled for this Firebase project.',
+        ),
         findsOneWidget,
       );
       expect(find.text('Code sent. It expires in 5 minutes.'), findsNothing);
       expect(auth.requested, isEmpty);
     },
   );
+
+  testWidgets('automatic Firebase phone verification skips manual code entry', (
+    tester,
+  ) async {
+    auth.autoVerifyPhone = true;
+    await _openRegistration(tester);
+    await tester.enterText(find.byType(TextFormField).at(4), '1712345678');
+
+    await tester.tap(find.text('Send code').last);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Verified.'), findsOneWidget);
+    expect(auth.confirmed, isEmpty);
+    expect(
+      tester.widget<TextFormField>(find.byType(TextFormField).at(5)).enabled,
+      isFalse,
+    );
+  });
 
   testWidgets('network failures are shown without marking a channel verified', (
     tester,
@@ -240,15 +261,33 @@ void main() {
         await tester.pump();
         expect(auth.registered.length, registrationCount + 1);
         expect(auth.registered.last.role, role);
+        if (role == 'tutor') {
+          expect(auth.registered.last.tutorSubjects, 'Physics, Mathematics');
+          expect(auth.registered.last.tutorClassLevels, 'Class 9, Class 10');
+          expect(auth.registered.last.monthlyFee, 4500);
+        }
       }
     },
   );
+
+  testWidgets('tutor profile details are required before registration', (
+    tester,
+  ) async {
+    await _fillRegistrationForm(tester, 'tutor');
+    await tester.enterText(find.byType(TextFormField).at(8), '');
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
+    await tester.pump();
+
+    expect(auth.registered, isEmpty);
+    expect(find.text('Enter at least one subject.'), findsOneWidget);
+  });
 
   testWidgets('expired registration verification can be requested again', (
     tester,
   ) async {
     const verificationError =
-        'Email and phone verification are required or have expired. Request new codes and verify both again.';
+        'Email verification is required or has expired. Request a new email code and verify it again.';
     auth.registerFailure = const ServiceException(
       verificationError,
       statusCode: 403,
@@ -261,8 +300,8 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Verified.'), findsNothing);
-    expect(find.text(verificationError), findsAtLeastNWidgets(2));
+    expect(find.text('Verified.'), findsOneWidget);
+    expect(find.text(verificationError), findsNWidgets(2));
     expect(
       tester
           .widget<TextFormField>(find.byType(TextFormField).at(3))
@@ -288,9 +327,11 @@ void main() {
       '8801712345678',
     ]) {
       expect(Validators.phone(phone), isNull, reason: phone);
+      expect(Validators.phoneE164(phone), '+8801712345678', reason: phone);
     }
     expect(Validators.phone('0212345678'), isNotNull);
     expect(Validators.phone('+1 212 555 0100'), isNotNull);
+    expect(Validators.phoneE164('+1 212 555 0100'), isNull);
   });
 
   test('email validation matches backend format and length rules', () {
@@ -332,6 +373,11 @@ Future<void> _fillRegistrationForm(WidgetTester tester, String role) async {
   await tester.enterText(fields.at(4), '1712345678');
   await tester.enterText(fields.at(6), 'Password123');
   await tester.enterText(fields.at(7), 'Password123');
+  if (role == 'tutor') {
+    await tester.enterText(fields.at(8), 'Physics, Mathematics');
+    await tester.enterText(fields.at(9), 'Class 9, Class 10');
+    await tester.enterText(fields.at(10), '4500');
+  }
 
   final dropdowns = find.byType(DropdownButtonFormField<String>);
   await tester.tap(dropdowns.at(0));
@@ -370,9 +416,11 @@ class _OtpAuthService extends MockAuthService {
   final List<(OtpChannel, String)> requested = [];
   final List<(OtpChannel, String, String)> confirmed = [];
   final List<RegistrationData> registered = [];
+  String? _verifiedPhone;
   ServiceException? requestFailure;
   ServiceException? registerFailure;
   Completer<bool>? pendingConfirmation;
+  bool autoVerifyPhone = false;
 
   @override
   Future<bool> isUsernameAvailable(String username) async => true;
@@ -389,6 +437,9 @@ class _OtpAuthService extends MockAuthService {
     required String target,
   }) async {
     if (requestFailure != null) throw requestFailure!;
+    if (channel == OtpChannel.phone) {
+      _verifiedPhone = autoVerifyPhone ? Validators.phoneE164(target) : null;
+    }
     requested.add((channel, target));
   }
 
@@ -404,6 +455,15 @@ class _OtpAuthService extends MockAuthService {
       pendingConfirmation = null;
       return pending.future;
     }
+    if (channel == OtpChannel.phone) {
+      _verifiedPhone = Validators.phoneE164(target);
+    }
     return true;
   }
+
+  @override
+  Future<String?> phoneVerificationIdToken({required String target}) async =>
+      Validators.phoneE164(target) == _verifiedPhone
+      ? 'mock-firebase-phone-id-token'
+      : null;
 }

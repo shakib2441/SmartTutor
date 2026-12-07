@@ -3,14 +3,22 @@ const crypto = require('node:crypto');
 const test = require('node:test');
 const {
     createRegistrationOtpHandlers,
-    createTwilioSmsSender,
-    normalizePhone,
     EmailConfigurationError,
-    SmsConfigurationError,
 } = require('../registration-otp');
+const { normalizePhone } = require('../phone-numbers');
 const {
+    FirebaseAdminConfigurationError,
+    FirebasePhoneVerificationError: TokenVerificationError,
+    createFirebasePhoneTokenVerifier,
+} = require('../firebase-phone-auth');
+const {
+    FirebasePhoneVerificationError,
+    PhoneAlreadyRegisteredError,
+    PhoneNumberMismatchError,
     RegistrationVerificationError,
+    TutorRegistrationProfileError,
     registerWithVerifiedOtps,
+    validateTutorRegistrationProfile,
 } = require('../registration-account');
 const { registrationConflictMessage } = require('../auth-username');
 
@@ -52,11 +60,13 @@ function muteErrors(callback) {
 class MemoryPool {
     constructor() {
         this.emailOtp = [];
-        this.phoneOtp = [];
         this.users = [];
+        this.tutors = [];
         this.nextId = 1;
+        this.nextTutorId = 1;
         this.locks = new Map();
         this.beforeUserInsert = null;
+        this.failTutorInsert = false;
     }
 
     connect() {
@@ -69,9 +79,7 @@ class MemoryPool {
 
     async execute(sql, values = []) {
         const query = sql.replace(/\s+/g, ' ').trim();
-        const table = query.includes('phone_otp_codes')
-            ? this.phoneOtp
-            : this.emailOtp;
+        const table = this.emailOtp;
 
         if (query.startsWith('SELECT pg_advisory_xact_lock')) {
             return { rows: [] };
@@ -108,8 +116,7 @@ class MemoryPool {
                 : this.users.some((user) => user.phone.slice(-10) === target);
             return { rows: found ? [{ '?column?': 1 }] : [] };
         }
-        if (query.startsWith('UPDATE email_otp_codes') ||
-            query.startsWith('UPDATE phone_otp_codes')) {
+        if (query.startsWith('UPDATE email_otp_codes')) {
             if (query.includes('attempts = attempts + 1')) {
                 const row = table.find((item) => item.id === values[0]);
                 if (row && row.attempts < 5) row.attempts++;
@@ -144,8 +151,7 @@ class MemoryPool {
             }
             return { rows: [] };
         }
-        if (query.startsWith('INSERT INTO email_otp_codes') ||
-            query.startsWith('INSERT INTO phone_otp_codes')) {
+        if (query.startsWith('INSERT INTO email_otp_codes')) {
             table.push({
                 id: this.nextId++,
                 target: values[0],
@@ -175,8 +181,7 @@ class MemoryPool {
                     : [],
             };
         }
-        if (query.startsWith('SELECT id FROM email_otp_codes') ||
-            query.startsWith('SELECT id FROM phone_otp_codes')) {
+        if (query.startsWith('SELECT id FROM email_otp_codes')) {
             const row = [...table]
                 .reverse()
                 .find(
@@ -223,6 +228,34 @@ class MemoryPool {
             this.users.push(user);
             return { rows: [user] };
         }
+        if (query.startsWith('INSERT INTO tutors')) {
+            if (this.failTutorInsert) {
+                throw new Error('mock tutor profile insert failure');
+            }
+            const [userId, name, subject, classLevel, location, monthlyFee] = values;
+            if (!this.users.some((user) => user.id === userId)) {
+                const error = new Error('missing tutor owner');
+                error.code = '23503';
+                throw error;
+            }
+            if (this.tutors.some((tutor) => tutor.user_id === userId)) {
+                const error = new Error('duplicate tutor owner');
+                error.code = '23505';
+                error.constraint = 'tutors_user_id_key';
+                throw error;
+            }
+            const tutor = {
+                id: this.nextTutorId++,
+                user_id: userId,
+                name,
+                subject,
+                class_level: classLevel,
+                location,
+                monthly_fee: monthlyFee,
+            };
+            this.tutors.push(tutor);
+            return { rows: [tutor] };
+        }
         return { rows: [] };
     }
 }
@@ -231,18 +264,37 @@ class MemoryClient {
     constructor(pool) {
         this.pool = pool;
         this.releases = [];
+        this.createdUser = null;
+        this.createdTutor = null;
+        this.consumedOtp = [];
     }
 
     async query(sql, values = []) {
         const query = sql.replace(/\s+/g, ' ').trim();
         if (query === 'BEGIN') {
+            this.createdUser = null;
+            this.createdTutor = null;
+            this.consumedOtp = [];
             return { rows: [] };
         }
         if (query === 'COMMIT') {
+            this._clearTransactionState();
             this._releaseLocks();
             return { rows: [] };
         }
         if (query === 'ROLLBACK') {
+            if (this.createdTutor) {
+                const index = this.pool.tutors.indexOf(this.createdTutor);
+                if (index >= 0) this.pool.tutors.splice(index, 1);
+            }
+            if (this.createdUser) {
+                const index = this.pool.users.indexOf(this.createdUser);
+                if (index >= 0) this.pool.users.splice(index, 1);
+            }
+            for (const { row, consumedAt } of this.consumedOtp) {
+                row.consumedAt = consumedAt;
+            }
+            this._clearTransactionState();
             this._releaseLocks();
             return { rows: [] };
         }
@@ -258,7 +310,27 @@ class MemoryClient {
             this.releases.push(unlock);
             return { rows: [] };
         }
-        return this.pool.execute(sql, values);
+        if (
+            query.includes('SET consumed_at = NOW()') &&
+            query.includes('WHERE id = $1')
+        ) {
+            const table = this.pool.emailOtp;
+            const row = table.find((item) => item.id === values[0]);
+            if (row) this.consumedOtp.push({ row, consumedAt: row.consumedAt });
+        }
+        const result = await this.pool.execute(sql, values);
+        if (query.startsWith('INSERT INTO users')) {
+            this.createdUser = result.rows[0];
+        } else if (query.startsWith('INSERT INTO tutors')) {
+            this.createdTutor = this.pool.tutors.at(-1);
+        }
+        return result;
+    }
+
+    _clearTransactionState() {
+        this.createdUser = null;
+        this.createdTutor = null;
+        this.consumedOtp = [];
     }
 
     _releaseLocks() {
@@ -270,17 +342,45 @@ class MemoryClient {
     }
 }
 
-function setup({ sendEmail, sendSms } = {}) {
+function setup({ sendEmail, verifyFirebasePhoneToken } = {}) {
     const pool = new MemoryPool();
-    const delivered = { email: [], sms: [] };
+    const delivered = { email: [] };
+    const firebaseCalls = [];
+    const mockedFirebaseAuth = {
+        async verifyIdToken(token, checkRevoked) {
+            firebaseCalls.push({ token, checkRevoked });
+            if (token === 'invalid-firebase-token') {
+                const error = new Error('invalid token');
+                error.code = 'auth/invalid-id-token';
+                throw error;
+            }
+            if (token === 'expired-firebase-token') {
+                const error = new Error('expired token');
+                error.code = 'auth/id-token-expired';
+                throw error;
+            }
+            return {
+                phone_number: token === 'other-phone-token'
+                    ? '+8801812345678'
+                    : '+8801712345678',
+            };
+        },
+    };
+    const verifyToken = verifyFirebasePhoneToken ||
+        createFirebasePhoneTokenVerifier({ auth: mockedFirebaseAuth });
     const handlers = createRegistrationOtpHandlers({
         pool,
         secret,
         emailHash: hmac,
         sendEmail: sendEmail || (async (message) => delivered.email.push(message)),
-        sendSms: sendSms || (async (message) => delivered.sms.push(message)),
     });
-    return { pool, handlers, delivered };
+    return {
+        pool,
+        handlers,
+        delivered,
+        firebaseCalls,
+        verifyFirebasePhoneToken: verifyToken,
+    };
 }
 
 async function sendEmailCode(context, email = 'new@example.com') {
@@ -289,21 +389,9 @@ async function sendEmailCode(context, email = 'new@example.com') {
     return res;
 }
 
-async function sendPhoneCode(context, phone = '1712345678') {
+async function verifyEmail(context, email, code) {
     const res = response();
-    await context.handlers.requestPhone(request({ phone }), res);
-    return res;
-}
-
-async function verify(context, channel, target, code) {
-    const res = response();
-    const handler = channel === 'email'
-        ? context.handlers.verifyEmail
-        : context.handlers.verifyPhone;
-    await handler(
-        request({ [channel]: target, code }),
-        res
-    );
+    await context.handlers.verifyEmail(request({ email, code }), res);
     return res;
 }
 
@@ -313,13 +401,30 @@ function registrationData() {
         username: 'test_student',
         email: 'new@example.com',
         phone: '1712345678',
-        phoneE164: '+8801712345678',
+        firebasePhoneIdToken: 'valid-firebase-token',
         passwordHash: 'hashed-password',
         role: 'student',
         area: 'Agrabad',
         grade: 'HSC',
         teachingMode: null,
     };
+}
+
+function register(context, data = registrationData()) {
+    return registerWithVerifiedOtps(
+        context.pool,
+        data,
+        context.verifyFirebasePhoneToken,
+    );
+}
+
+async function verifyRegistrationEmail(context) {
+    await sendEmailCode(context);
+    await verifyEmail(
+        context,
+        'new@example.com',
+        context.delivered.email[0].code,
+    );
 }
 
 test('email OTP accepts only the correct code and returns no code in the response', async () => {
@@ -331,16 +436,16 @@ test('email OTP accepts only the correct code and returns no code in the respons
     assert.notEqual(context.pool.emailOtp[0].hash, context.delivered.email[0].code);
 
     const code = context.delivered.email[0].code;
-    const wrong = await verify(context, 'email', 'new@example.com', '000000');
+    const wrong = await verifyEmail(context, 'new@example.com', '000000');
     assert.equal(wrong.statusCode, 400);
     assert.match(wrong.body.message, /Incorrect/);
 
-    const correct = await verify(context, 'email', 'new@example.com', code);
+    const correct = await verifyEmail(context, 'new@example.com', code);
     assert.equal(correct.statusCode, 200);
     assert.equal(correct.body.success, true);
 });
 
-test('phone OTP accepts only the correct code and normalizes local phone formats', async () => {
+test('Firebase ID token verification extracts a normalized Bangladesh number', async () => {
     const context = setup();
     for (const phone of [
         '+880 1712-345678',
@@ -353,32 +458,59 @@ test('phone OTP accepts only the correct code and normalizes local phone formats
             e164: '+8801712345678',
         });
     }
-    const sent = await sendPhoneCode(context, '01712345678');
-    assert.equal(sent.statusCode, 200);
-    assert.equal(context.delivered.sms[0].to, '+8801712345678');
-    assert.match(context.pool.phoneOtp[0].hash, /^[a-f0-9]{64}$/);
-    assert.notEqual(context.pool.phoneOtp[0].hash, context.delivered.sms[0].code);
-
-    const wrong = await verify(context, 'phone', '01712345678', '123456');
-    assert.equal(wrong.statusCode, 400);
-    const correct = await verify(
-        context,
-        'phone',
+    assert.equal(
+        await context.verifyFirebasePhoneToken('valid-firebase-token'),
         '+8801712345678',
-        context.delivered.sms[0].code
     );
-    assert.equal(correct.statusCode, 200);
+    assert.deepEqual(context.firebaseCalls, [{
+        token: 'valid-firebase-token',
+        checkRevoked: true,
+    }]);
 });
 
-test('invalid email and phone values are rejected before OTP issuance', async () => {
+test('Firebase Admin rejects missing, invalid, expired, and revoked ID tokens', async () => {
+    const verifier = createFirebasePhoneTokenVerifier({
+        auth: {
+            async verifyIdToken(token, checkRevoked) {
+                assert.equal(checkRevoked, true);
+                const error = new Error('test token rejection');
+                error.code = token === 'expired'
+                    ? 'auth/id-token-expired'
+                    : token === 'revoked'
+                        ? 'auth/id-token-revoked'
+                        : 'auth/invalid-id-token';
+                throw error;
+            },
+        },
+    });
+
+    await assert.rejects(verifier(''), TokenVerificationError);
+    for (const token of ['invalid', 'expired', 'revoked']) {
+        await assert.rejects(verifier(token), TokenVerificationError);
+    }
+});
+
+test('Firebase Admin configuration failures stay distinct from invalid tokens', async () => {
+    const verifier = createFirebasePhoneTokenVerifier({ env: {} });
+    await assert.rejects(
+        verifier('valid-firebase-token'),
+        FirebaseAdminConfigurationError,
+    );
+});
+
+test('phone OTP endpoints and SMS delivery are no longer part of registration', async () => {
+    const context = setup();
+    assert.equal(context.handlers.requestPhone, undefined);
+    assert.equal(context.handlers.verifyPhone, undefined);
+    assert.equal(Object.hasOwn(context.delivered, 'sms'), false);
+});
+
+test('invalid email values are rejected before OTP issuance', async () => {
     const context = setup();
     assert.equal((await sendEmailCode(context, 'invalid@address.c')).statusCode, 400);
     assert.equal((await sendEmailCode(context, 'x'.repeat(250) + '@example.com')).statusCode, 400);
-    assert.equal((await sendPhoneCode(context, '+1 212 555 0100')).statusCode, 400);
     assert.equal(context.pool.emailOtp.length, 0);
-    assert.equal(context.pool.phoneOtp.length, 0);
     assert.equal(context.delivered.email.length, 0);
-    assert.equal(context.delivered.sms.length, 0);
 });
 
 test('expired and reused codes are rejected', async () => {
@@ -387,19 +519,8 @@ test('expired and reused codes are rejected', async () => {
     const emailRow = context.pool.emailOtp[0];
     emailRow.expiresAt = Date.now() - 1;
     assert.equal(
-        (await verify(context, 'email', 'new@example.com', context.delivered.email[0].code))
+        (await verifyEmail(context, 'new@example.com', context.delivered.email[0].code))
             .statusCode,
-        400
-    );
-
-    await sendPhoneCode(context);
-    const phoneCode = context.delivered.sms[0].code;
-    assert.equal(
-        (await verify(context, 'phone', '1712345678', phoneCode)).statusCode,
-        200
-    );
-    assert.equal(
-        (await verify(context, 'phone', '1712345678', phoneCode)).statusCode,
         400
     );
 });
@@ -432,16 +553,12 @@ test('resending invalidates the previously issued code', async () => {
     const resent = await sendEmailCode(context);
     assert.equal(resent.statusCode, 200);
     assert.ok(context.pool.emailOtp[0].consumedAt);
+    assert.equal((await verifyEmail(context, 'new@example.com', firstCode)).statusCode, 400);
     assert.equal(
-        (await verify(context, 'email', 'new@example.com', firstCode)).statusCode,
-        400
-    );
-    assert.equal(
-        (await verify(
+        (await verifyEmail(
             context,
-            'email',
             'new@example.com',
-            context.delivered.email[1].code
+            context.delivered.email[1].code,
         )).statusCode,
         200
     );
@@ -451,17 +568,17 @@ test('verification attempt limit is enforced', async () => {
     const context = setup();
     await sendEmailCode(context);
     for (let index = 0; index < 5; index++) {
-        const result = await verify(context, 'email', 'new@example.com', '000000');
+        const result = await verifyEmail(context, 'new@example.com', '000000');
         assert.equal(result.statusCode, 400);
     }
     assert.match(
-        (await verify(context, 'email', 'new@example.com', context.delivered.email[0].code))
+        (await verifyEmail(context, 'new@example.com', context.delivered.email[0].code))
             .body.message,
         /attempt limit/
     );
 });
 
-test('duplicate email and phone requests are rejected', async () => {
+test('duplicate email requests are rejected', async () => {
     const context = setup();
     context.pool.users.push({
         email: 'used@example.com',
@@ -473,12 +590,9 @@ test('duplicate email and phone requests are rejected', async () => {
     assert.equal(email.statusCode, 409);
     assert.match(email.body.message, /email/);
 
-    const phone = await sendPhoneCode(context, '01711111111');
-    assert.equal(phone.statusCode, 409);
-    assert.match(phone.body.message, /phone/);
 });
 
-test('email and SMS delivery failures are not reported as successful sends', async () => {
+test('email delivery failures are not reported as successful sends', async () => {
     const failedEmailContext = setup({
         sendEmail: async () => {
             throw new Error('mail transport failed');
@@ -504,131 +618,160 @@ test('email and SMS delivery failures are not reported as successful sends', asy
     assert.equal(email.body.retry_after_seconds, 60);
     assert.ok(emailContext.pool.emailOtp[0].consumedAt);
 
-    const smsContext = setup({
-        sendSms: async () => {
-            throw new SmsConfigurationError('missing credentials');
-        },
-    });
-    const sms = await muteErrors(() => sendPhoneCode(smsContext));
-    assert.equal(sms.statusCode, 503);
-    assert.match(sms.body.message, /not configured/);
-    assert.equal(sms.body.retry_after_seconds, 60);
-    assert.ok(smsContext.pool.phoneOtp[0].consumedAt);
 });
 
-test('registration verification remains bound to the verified email and phone', async () => {
+test('registration rejects Firebase tokens that are invalid, expired, missing, or for another phone', async () => {
     const context = setup();
-    await sendEmailCode(context);
-    await verify(
-        context,
-        'email',
-        'new@example.com',
-        context.delivered.email[0].code
-    );
-    await sendPhoneCode(context);
-    await verify(
-        context,
-        'phone',
-        '1712345678',
-        context.delivered.sms[0].code
-    );
-
+    for (const token of ['invalid-firebase-token', 'expired-firebase-token']) {
+        await assert.rejects(
+            register(context, {
+                ...registrationData(),
+                firebasePhoneIdToken: token,
+            }),
+            FirebasePhoneVerificationError,
+        );
+    }
     await assert.rejects(
-        registerWithVerifiedOtps(context.pool, {
-            ...registrationData(),
-            email: 'changed@example.com',
-        }),
-        RegistrationVerificationError
+        register(context, { ...registrationData(), firebasePhoneIdToken: null }),
+        FirebasePhoneVerificationError,
     );
     await assert.rejects(
-        registerWithVerifiedOtps(context.pool, {
+        register(context, {
             ...registrationData(),
-            phone: '1712345679',
-            phoneE164: '+8801712345679',
+            firebasePhoneIdToken: 'other-phone-token',
         }),
-        RegistrationVerificationError
+        PhoneNumberMismatchError,
     );
     assert.equal(context.pool.users.length, 0);
 });
 
-test('tutor registration succeeds only after both OTP channels are verified', async () => {
+test('student registration requires email OTP and a valid Firebase phone token', async () => {
     const context = setup();
-    await sendEmailCode(context);
-    await verify(
-        context,
-        'email',
-        'new@example.com',
-        context.delivered.email[0].code
-    );
-    await sendPhoneCode(context);
-    await verify(
-        context,
-        'phone',
-        '1712345678',
-        context.delivered.sms[0].code
-    );
+    await assert.rejects(register(context), RegistrationVerificationError);
+    assert.equal(context.pool.users.length, 0);
+    await verifyRegistrationEmail(context);
+    const user = await register(context);
 
-    const user = await registerWithVerifiedOtps(context.pool, {
+    assert.equal(user.role, 'student');
+    assert.equal(user.email_verified, true);
+    assert.equal(user.phone_verified, true);
+    assert.equal(user.phone, '1712345678');
+    assert.equal(context.pool.tutors.length, 0);
+    assert.equal(context.firebaseCalls.length, 2);
+    assert.ok(context.firebaseCalls.every((call) =>
+        call.token === 'valid-firebase-token' && call.checkRevoked === true
+    ));
+});
+
+test('tutor registration creates a tutor profile linked to its new owner', async () => {
+    const context = setup();
+    await verifyRegistrationEmail(context);
+    const user = await register(context, {
         ...registrationData(),
         role: 'tutor',
         grade: null,
         teachingMode: 'online',
+        tutorProfile: {
+            subject: 'Physics, Mathematics',
+            classLevel: 'Class 9, Class 10',
+            monthlyFee: 4500,
+        },
     });
     assert.equal(user.role, 'tutor');
     assert.equal(user.email_verified, true);
     assert.equal(user.phone_verified, true);
+    assert.equal(user.phone, '1712345678');
+    assert.equal(context.pool.tutors.length, 1);
+    assert.deepEqual(context.pool.tutors[0], {
+        id: 1,
+        user_id: user.id,
+        name: user.full_name,
+        subject: 'Physics, Mathematics',
+        class_level: 'Class 9, Class 10',
+        location: 'Agrabad',
+        monthly_fee: 4500,
+    });
 });
 
-test('Twilio adapter requires credentials and reports provider rejection', async () => {
-    const unconfigured = createTwilioSmsSender({});
-    await assert.rejects(
-        unconfigured({ to: '+8801712345678', code: '123456' }),
-        SmsConfigurationError
-    );
-
-    const rejected = createTwilioSmsSender(
-        {
-            TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32),
-            TWILIO_AUTH_TOKEN: 'token',
-            TWILIO_FROM_NUMBER: '+15005550006',
-        },
-        async () => ({ ok: false })
-    );
-    await assert.rejects(
-        rejected({ to: '+8801712345678', code: '123456' }),
-        /rejected/
-    );
-});
-
-test('registration requires both verified OTPs and consumes them atomically', async () => {
+test('duplicate Firebase-verified phone cannot be reused for another account', async () => {
     const context = setup();
-    await sendEmailCode(context);
-    await verify(
-        context,
-        'email',
-        'new@example.com',
-        context.delivered.email[0].code
+    context.pool.users.push({
+        id: 9,
+        email: 'existing@example.com',
+        phone: '8801712345678',
+        username: 'existinguser',
+    });
+    await verifyRegistrationEmail(context);
+    await assert.rejects(register(context), PhoneAlreadyRegisteredError);
+    assert.equal(context.pool.users.length, 1);
+    assert.equal(context.pool.emailOtp[0].consumedAt, null);
+});
+
+test('tutor registration profile data is required and respects database field limits', () => {
+    assert.deepEqual(
+        validateTutorRegistrationProfile({
+            subject: ' Physics , Mathematics ',
+            classLevel: ' Class 9, Class 10 ',
+            monthlyFee: 4500,
+        }),
+        {
+            subject: 'Physics, Mathematics',
+            classLevel: 'Class 9, Class 10',
+            monthlyFee: 4500,
+        }
     );
 
+    for (const profile of [
+        null,
+        { subject: '', classLevel: 'Class 10', monthlyFee: 4500 },
+        { subject: 'x'.repeat(101), classLevel: 'Class 10', monthlyFee: 4500 },
+        { subject: 'Physics', classLevel: 'x'.repeat(31), monthlyFee: 4500 },
+        { subject: 'Physics,', classLevel: 'Class 10', monthlyFee: 4500 },
+        { subject: 'Physics', classLevel: 'Class 10', monthlyFee: -1 },
+        { subject: 'Physics', classLevel: 'Class 10', monthlyFee: 4500.5 },
+        { subject: 'Physics', classLevel: 'Class 10', monthlyFee: '4500' },
+    ]) {
+        assert.throws(
+            () => validateTutorRegistrationProfile(profile),
+            TutorRegistrationProfileError
+        );
+    }
+});
+
+test('tutor profile failure rolls back the new account and verified OTP consumption', async () => {
+    const context = setup();
+    await verifyRegistrationEmail(context);
+    context.pool.failTutorInsert = true;
+
     await assert.rejects(
-        registerWithVerifiedOtps(context.pool, registrationData()),
-        RegistrationVerificationError
+        register(context, {
+            ...registrationData(),
+            role: 'tutor',
+            tutorProfile: {
+                subject: 'Physics',
+                classLevel: 'Class 10',
+                monthlyFee: 4500,
+            },
+        }),
+        /mock tutor profile insert failure/
     );
     assert.equal(context.pool.users.length, 0);
+    assert.equal(context.pool.tutors.length, 0);
+    assert.equal(context.pool.emailOtp[0].consumedAt, null);
+});
 
-    await sendPhoneCode(context);
-    await verify(
-        context,
-        'phone',
-        '1712345678',
-        context.delivered.sms[0].code
-    );
-    const user = await registerWithVerifiedOtps(context.pool, registrationData());
+test('registration requires email OTP even when Firebase phone proof is valid', async () => {
+    const context = setup();
+    await assert.rejects(register(context), RegistrationVerificationError);
+    assert.equal(context.pool.users.length, 0);
+
+    await verifyRegistrationEmail(context);
+    const user = await register(context);
     assert.equal(user.email_verified, true);
     assert.equal(user.phone_verified, true);
     assert.equal(user.verification_required, true);
     assert.ok(context.pool.emailOtp[0].consumedAt);
-    assert.ok(context.pool.phoneOtp[0].consumedAt);
+    assert.equal(context.pool.tutors.length, 0);
 });
 
 test('registration rechecks usernames case-insensitively before inserting', async () => {
@@ -639,23 +782,10 @@ test('registration rechecks usernames case-insensitively before inserting', asyn
         username: 'TEST_STUDENT',
     });
 
-    await sendEmailCode(context);
-    await verify(
-        context,
-        'email',
-        'new@example.com',
-        context.delivered.email[0].code
-    );
-    await sendPhoneCode(context);
-    await verify(
-        context,
-        'phone',
-        '1712345678',
-        context.delivered.sms[0].code
-    );
+    await verifyRegistrationEmail(context);
 
     await assert.rejects(
-        registerWithVerifiedOtps(context.pool, registrationData()),
+        register(context),
         (error) => {
             assert.equal(error.code, '23505');
             assert.equal(
@@ -670,20 +800,7 @@ test('registration rechecks usernames case-insensitively before inserting', asyn
 
 test('registration maps a username uniqueness race to the username conflict', async () => {
     const context = setup();
-    await sendEmailCode(context);
-    await verify(
-        context,
-        'email',
-        'new@example.com',
-        context.delivered.email[0].code
-    );
-    await sendPhoneCode(context);
-    await verify(
-        context,
-        'phone',
-        '1712345678',
-        context.delivered.sms[0].code
-    );
+    await verifyRegistrationEmail(context);
     context.pool.beforeUserInsert = () => {
         context.pool.users.push({
             email: 'racing@example.com',
@@ -693,7 +810,7 @@ test('registration maps a username uniqueness race to the username conflict', as
     };
 
     await assert.rejects(
-        registerWithVerifiedOtps(context.pool, registrationData()),
+        register(context),
         (error) => {
             assert.equal(error.code, '23505');
             assert.equal(
@@ -708,38 +825,13 @@ test('registration maps a username uniqueness race to the username conflict', as
 
 test('concurrent registration attempts cannot reuse the same verified codes', async () => {
     const context = setup();
-    await sendEmailCode(context);
-    await verify(
-        context,
-        'email',
-        'new@example.com',
-        context.delivered.email[0].code
-    );
-    await sendPhoneCode(context);
-    await verify(
-        context,
-        'phone',
-        '1712345678',
-        context.delivered.sms[0].code
-    );
+    await verifyRegistrationEmail(context);
 
     const results = await Promise.allSettled([
-        registerWithVerifiedOtps(context.pool, registrationData()),
-        registerWithVerifiedOtps(context.pool, registrationData()),
+        register(context),
+        register(context),
     ]);
     assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
     assert.equal(results.filter((result) => result.status === 'rejected').length, 1);
     assert.equal(context.pool.users.length, 1);
-});
-
-test('concurrent verification accepts a code only once', async () => {
-    const context = setup();
-    await sendPhoneCode(context);
-    const code = context.delivered.sms[0].code;
-
-    const results = await Promise.all([
-        verify(context, 'phone', '1712345678', code),
-        verify(context, 'phone', '1712345678', code),
-    ]);
-    assert.deepEqual(results.map((result) => result.statusCode).sort(), [200, 400]);
 });

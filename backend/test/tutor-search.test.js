@@ -53,6 +53,8 @@ test('applies fee, rating, availability, and existing filters consistently to co
     assert.match(calls[0].sql, /t\.monthly_fee >= \$4/);
     assert.match(calls[0].sql, /t\.monthly_fee <= \$5/);
     assert.match(calls[0].sql, /t\.rating >= \$6/);
+    assert.match(calls[0].sql, /string_to_array\(t\.class_level, ','\)/);
+    assert.match(calls[0].sql, /string_to_array\(t\.subject, ','\)/);
     assert.match(calls[0].sql, /LOWER\(TRIM\(u\.teaching_mode\)\) = ANY\(\$7::text\[\]\)/);
     assert.doesNotMatch(calls[0].sql, /t\.is_available/);
     assert.equal(calls[1].sql.includes(calls[0].sql.split('WHERE ')[1]), true);

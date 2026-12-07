@@ -2,7 +2,10 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const sharp = require('sharp');
 const test = require('node:test');
-const { createCloudinaryProfileImageStorage } = require('../cloudinary-profile-image-storage');
+const {
+    createCloudinaryProfileImageStorage,
+    MAX_IMAGE_BYTES,
+} = require('../cloudinary-profile-image-storage');
 
 async function image() {
     return sharp({
@@ -51,7 +54,7 @@ test('signs Cloudinary uploads and returns the verified secure URL and public ID
         }, 'secret-test')
     );
     assert.equal(form.get('api_key'), 'key-test');
-    assert.notEqual(form.get('api_secret'), 'secret-test');
+    assert.equal(form.has('api_secret'), false);
     assert.equal(uploaded.publicId, `smarttutor/profile-images/${form.get('public_id')}`);
     assert.match(uploaded.url, /^https:\/\/res\.cloudinary\.com\/cloud-test\//);
     assert.equal(request.url, 'https://api.cloudinary.com/v1_1/cloud-test/image/upload');
@@ -86,14 +89,17 @@ test('signs Cloudinary deletion and accepts idempotent not-found responses', asy
 test('rejects invalid images and reports missing credentials without attempting a request', async () => {
     let called = false;
     const storage = createCloudinaryProfileImageStorage({
+        cloudName: 'cloud-test',
+        apiKey: '',
+        apiSecret: 'secret-test',
         fetchImpl: async () => {
             called = true;
             throw new Error('unexpected network call');
         },
     });
 
-    await assert.rejects(storage.upload(Buffer.from('not an image')), { code: 'INVALID_IMAGE' });
     await assert.rejects(storage.upload(await image()), { code: 'CLOUD_STORAGE_NOT_CONFIGURED' });
+    assert.equal(storage.isConfigured(), false);
     assert.equal(called, false);
 
     const configured = createCloudinaryProfileImageStorage({
@@ -102,11 +108,41 @@ test('rejects invalid images and reports missing credentials without attempting 
         apiSecret: 'secret-test',
         fetchImpl: async () => {
             called = true;
-            return new Response('{}', { status: 200 });
+            throw new Error('unexpected network call');
         },
     });
     await assert.rejects(configured.upload(Buffer.from('not an image')), { code: 'INVALID_IMAGE' });
+    await assert.rejects(configured.upload(Buffer.alloc(MAX_IMAGE_BYTES + 1)), {
+        code: 'IMAGE_TOO_LARGE',
+    });
     assert.equal(called, false);
+    assert.equal(called, false);
+});
+
+test('removes an uploaded object if Cloudinary returns an invalid secure URL', async () => {
+    const calls = [];
+    const storage = createCloudinaryProfileImageStorage({
+        cloudName: 'cloud-test',
+        apiKey: 'key-test',
+        apiSecret: 'secret-test',
+        fetchImpl: async (url, options) => {
+            calls.push(url);
+            if (url.endsWith('/image/upload')) {
+                const publicId = options.body.get('public_id');
+                return new Response(JSON.stringify({
+                    public_id: `smarttutor/profile-images/${publicId}`,
+                    secure_url: 'https://invalid.example/image.png',
+                }), { status: 200 });
+            }
+            return new Response(JSON.stringify({ result: 'ok' }), { status: 200 });
+        },
+    });
+
+    await assert.rejects(storage.upload(await image()), { code: 'CLOUD_STORAGE_FAILED' });
+    assert.deepEqual(calls, [
+        'https://api.cloudinary.com/v1_1/cloud-test/image/upload',
+        'https://api.cloudinary.com/v1_1/cloud-test/image/destroy',
+    ]);
 });
 
 test('converts Cloudinary network and provider errors into safe failures', async () => {

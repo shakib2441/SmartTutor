@@ -56,4 +56,43 @@ HTTP 503 with `code: "TUTOR_SEARCH_UNAVAILABLE"`.
 | `OLLAMA_MODEL` | `qwen3.5:4b` | Installed local Ollama model |
 | `OLLAMA_TIMEOUT_MS` | `120000` | Timeout for each Ollama request (1,000–120,000 ms) |
 
-No hosted AI service or additional Node package is used.
+The assistant does not use a hosted AI service.
+
+## Firebase phone verification
+
+Registration now requires a Firebase Phone Authentication ID token in
+`firebase_phone_id_token`. The backend verifies it with Firebase Admin
+(`verifyIdToken` with revocation checking enabled), reads the verified
+`phone_number` claim, normalizes it to Bangladesh E.164 form, and requires it
+to match the submitted registration number. The verified claim is what is
+stored in PostgreSQL. Email OTP verification remains independently required.
+Firebase credentials are server-only; never use an Admin service-account key
+in Flutter.
+
+1. Select the same Firebase project used by the mobile app and note its project
+   ID.
+2. Set `FIREBASE_PROJECT_ID` in the backend environment.
+3. Configure Google Application Default Credentials, for example by setting
+   `GOOGLE_APPLICATION_CREDENTIALS` to an absolute path outside the repository
+   for a Firebase service-account JSON file. To create one, open Firebase
+   **Project settings → Service accounts → Firebase Admin SDK → Generate new
+   private key**, then store that file outside the repository. Alternatively,
+   set both `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` in the backend
+   environment (represent newlines in the key as `\\n`). Never commit the
+   service-account JSON or private key.
+4. Keep the existing PostgreSQL, `JWT_SECRET`, and SMTP settings configured.
+
+The backend returns a safe unavailable response if Firebase Admin configuration
+is missing. Firebase Admin credentials are not stored in PostgreSQL. Existing
+`phone_otp_codes` migration history is retained, but this table is no longer
+used by registration and does not need to be migrated or deleted.
+
+## GraphQL tutor profile mutations
+
+`POST /graphql` retains the public tutor queries. The `createTutor`,
+`updateTutor`, and `deleteTutor` mutations require a valid SmartTutor JWT
+belonging to a tutor account. Creation takes profile details in an
+`CreateTutorInput`; the account name and location are taken from the authenticated
+user record. Updates and deletion are limited to the tutor profile owned by
+that account. `deleteTutor` safely deactivates the profile by setting
+`is_available` to false; it does not delete the profile or its related records.

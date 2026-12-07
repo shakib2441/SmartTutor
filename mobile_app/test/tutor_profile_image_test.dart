@@ -142,7 +142,25 @@ void main() {
         return http.Response('{"success":true}', 200);
       });
 
-      await ApiTutorService(client: client).deleteMyProfileImage();
+      expect(
+        await ApiTutorService(client: client).deleteMyProfileImage(),
+        false,
+      );
+    });
+
+    test('reports when backend could not clean up the cloud image', () async {
+      final client = MockClient((request) async {
+        expect(request.method, 'DELETE');
+        return http.Response(
+          jsonEncode({'success': true, 'cleanup_warning': true}),
+          200,
+        );
+      });
+
+      expect(
+        await ApiTutorService(client: client).deleteMyProfileImage(),
+        true,
+      );
     });
 
     test('student upload uses the student endpoint', () async {

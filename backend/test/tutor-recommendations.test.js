@@ -87,6 +87,22 @@ test('recognizes mode and partial fee compatibility and handles empty candidates
     assert.deepEqual(rankTutors([], {}), []);
 });
 
+test('matches a preferred class level in a tutor comma-separated list', () => {
+    const [recommendation] = rankTutors(
+        [tutor(1, { class_level: 'Class 9, Class 10' })],
+        {
+            subject: null,
+            classLevel: 'Class 10',
+            location: null,
+            mode: null,
+            minFee: null,
+            maxFee: null,
+        }
+    );
+
+    assert.ok(recommendation.reasons.includes('Teaches Class 10'));
+});
+
 test('does not claim matches or review evidence for missing tutor attributes', () => {
     const [recommendation] = rankTutors(
         [tutor(1, {

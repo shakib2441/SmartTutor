@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -771,7 +773,9 @@ enum OtpChannel { email, phone }
 
 class RegistrationData {
   final String role, fullName, username, email, phone, password, area;
-  final String? grade, teachingMode;
+  final String? firebasePhoneIdToken;
+  final String? grade, teachingMode, tutorSubjects, tutorClassLevels;
+  final int? monthlyFee;
   const RegistrationData({
     required this.role,
     required this.fullName,
@@ -780,8 +784,12 @@ class RegistrationData {
     required this.phone,
     required this.password,
     required this.area,
+    this.firebasePhoneIdToken,
     this.grade,
     this.teachingMode,
+    this.tutorSubjects,
+    this.tutorClassLevels,
+    this.monthlyFee,
   });
 }
 
@@ -799,6 +807,9 @@ abstract class AuthService {
     required String target,
     required String code,
   });
+  Future<String?> phoneVerificationIdToken({required String target}) async =>
+      null;
+  Stream<String> get phoneVerificationUpdates => const Stream<String>.empty();
 }
 
 abstract class TutorService {
@@ -814,7 +825,7 @@ abstract class TutorService {
     required String filename,
     bool isTutor = true,
   });
-  Future<void> deleteMyProfileImage({bool isTutor = true});
+  Future<bool> deleteMyProfileImage({bool isTutor = true});
   Future<List<TutorComment>> comments(int tutorId);
   Future<TutorComment> addComment(int tutorId, String text);
   Future<TutorComment> react(int tutorId, String commentId, Reaction reaction);
@@ -876,8 +887,20 @@ Future<void> _delay([int ms = 500]) =>
 
 class RestAuthService implements AuthService {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
+  FirebaseAuth get _auth => FirebaseAuth.instance;
+  final StreamController<String> _phoneVerificationUpdates =
+      StreamController<String>.broadcast();
 
   String? token;
+  String? _phoneVerificationId;
+  String? _phoneVerificationTarget;
+  String? _verifiedFirebasePhone;
+  String? _verifiedFirebaseIdToken;
+  int? _firebaseResendToken;
+
+  @override
+  Stream<String> get phoneVerificationUpdates =>
+      _phoneVerificationUpdates.stream;
 
   Future<void> restoreToken() async {
     token = await _storage.read(key: 'auth_token');
@@ -1206,11 +1229,15 @@ class RestAuthService implements AuthService {
       'username': data.username,
       'email': data.email,
       'phone': data.phone,
+      'firebase_phone_id_token': data.firebasePhoneIdToken,
       'password': data.password,
       'role': data.role,
       'area': data.area,
       'grade': data.grade,
       'teachingMode': data.teachingMode,
+      'tutor_subjects': data.tutorSubjects,
+      'tutor_class_levels': data.tutorClassLevels,
+      'monthly_fee': data.monthlyFee,
     });
 
     final receivedToken = result['token']?.toString();
@@ -1301,28 +1328,22 @@ class RestAuthService implements AuthService {
     required OtpChannel channel,
     required String target,
   }) async {
-    final isEmail = channel == OtpChannel.email;
-    final normalizedTarget = isEmail
-        ? target.trim().toLowerCase()
-        : target.trim();
+    if (channel == OtpChannel.phone) {
+      await _requestFirebasePhoneOtp(target);
+      return;
+    }
+
+    final normalizedTarget = target.trim().toLowerCase();
 
     try {
       final response = await http
           .post(
-            ApiConfig.uri(
-              isEmail
-                  ? '/api/auth/request-email-otp'
-                  : '/api/auth/request-phone-otp',
-            ),
+            ApiConfig.uri('/api/auth/request-email-otp'),
             headers: {
               'Accept': 'application/json',
               'Content-Type': 'application/json',
             },
-            body: jsonEncode(
-              isEmail
-                  ? {'email': normalizedTarget}
-                  : {'phone': normalizedTarget},
-            ),
+            body: jsonEncode({'email': normalizedTarget}),
           )
           .timeout(ApiConfig.requestTimeout);
 
@@ -1364,28 +1385,21 @@ class RestAuthService implements AuthService {
     required String target,
     required String code,
   }) async {
-    final isEmail = channel == OtpChannel.email;
-    final normalizedTarget = isEmail
-        ? target.trim().toLowerCase()
-        : target.trim();
+    if (channel == OtpChannel.phone) {
+      return _confirmFirebasePhoneOtp(target, code);
+    }
+
+    final normalizedTarget = target.trim().toLowerCase();
 
     try {
       final response = await http
           .post(
-            ApiConfig.uri(
-              isEmail
-                  ? '/api/auth/verify-email-otp'
-                  : '/api/auth/verify-phone-otp',
-            ),
+            ApiConfig.uri('/api/auth/verify-email-otp'),
             headers: {
               'Accept': 'application/json',
               'Content-Type': 'application/json',
             },
-            body: jsonEncode({
-              if (isEmail) 'email': normalizedTarget,
-              if (!isEmail) 'phone': normalizedTarget,
-              'code': code.trim(),
-            }),
+            body: jsonEncode({'email': normalizedTarget, 'code': code.trim()}),
           )
           .timeout(ApiConfig.requestTimeout);
 
@@ -1416,6 +1430,169 @@ class RestAuthService implements AuthService {
         'Cannot connect to server. Check your connection and backend.',
       );
     }
+  }
+
+  @override
+  Future<String?> phoneVerificationIdToken({required String target}) async {
+    final normalized = Validators.phoneE164(target);
+    if (normalized == null || normalized != _verifiedFirebasePhone) return null;
+    return _verifiedFirebaseIdToken;
+  }
+
+  Future<void> _requestFirebasePhoneOtp(String target) async {
+    final phoneNumber = Validators.phoneE164(target);
+    if (phoneNumber == null) {
+      throw const ServiceException(
+        'Enter a valid Bangladesh mobile number, like 17XXXXXXXX.',
+      );
+    }
+
+    if (_phoneVerificationTarget != phoneNumber) {
+      _firebaseResendToken = null;
+    }
+    _phoneVerificationTarget = phoneNumber;
+    _phoneVerificationId = null;
+    _verifiedFirebasePhone = null;
+    _verifiedFirebaseIdToken = null;
+    final callback = Completer<void>();
+
+    try {
+      await _auth.verifyPhoneNumber(
+        phoneNumber: phoneNumber,
+        timeout: const Duration(seconds: 60),
+        forceResendingToken: _firebaseResendToken,
+        verificationCompleted: (credential) async {
+          try {
+            await _completeFirebasePhoneCredential(credential, phoneNumber);
+            if (!callback.isCompleted) callback.complete();
+          } on ServiceException catch (error) {
+            if (!callback.isCompleted) callback.completeError(error);
+          } on FirebaseAuthException catch (error) {
+            if (!callback.isCompleted) {
+              callback.completeError(_firebasePhoneError(error));
+            }
+          } catch (_) {
+            if (!callback.isCompleted) {
+              callback.completeError(
+                const ServiceException(
+                  'Could not complete Firebase phone verification.',
+                ),
+              );
+            }
+          }
+        },
+        verificationFailed: (error) {
+          if (!callback.isCompleted) {
+            callback.completeError(_firebasePhoneError(error));
+          }
+        },
+        codeSent: (verificationId, resendToken) {
+          _phoneVerificationId = verificationId;
+          _firebaseResendToken = resendToken;
+          if (!callback.isCompleted) callback.complete();
+        },
+        codeAutoRetrievalTimeout: (verificationId) {
+          _phoneVerificationId = verificationId;
+          if (!callback.isCompleted) callback.complete();
+        },
+      );
+      await callback.future;
+    } on ServiceException {
+      rethrow;
+    } on FirebaseAuthException catch (error) {
+      throw _firebasePhoneError(error);
+    } catch (_) {
+      throw const ServiceException(
+        'Could not send the SMS code. Check your connection and try again.',
+      );
+    }
+  }
+
+  Future<bool> _confirmFirebasePhoneOtp(String target, String code) async {
+    final phoneNumber = Validators.phoneE164(target);
+    if (phoneNumber == null || phoneNumber != _phoneVerificationTarget) {
+      throw const ServiceException(
+        'Phone number changed. Request a new verification code.',
+      );
+    }
+    if (_verifiedFirebaseIdToken != null &&
+        _verifiedFirebasePhone == phoneNumber) {
+      return true;
+    }
+    final verificationId = _phoneVerificationId;
+    if (verificationId == null) {
+      throw const ServiceException(
+        'The verification session expired. Request a new code.',
+      );
+    }
+
+    try {
+      final credential = PhoneAuthProvider.credential(
+        verificationId: verificationId,
+        smsCode: code.trim(),
+      );
+      await _completeFirebasePhoneCredential(credential, phoneNumber);
+      return true;
+    } on ServiceException {
+      rethrow;
+    } on FirebaseAuthException catch (error) {
+      throw _firebasePhoneError(error);
+    } catch (_) {
+      throw const ServiceException(
+        'Could not verify the code. Check your connection and try again.',
+      );
+    }
+  }
+
+  Future<void> _completeFirebasePhoneCredential(
+    PhoneAuthCredential credential,
+    String expectedPhone,
+  ) async {
+    final result = await _auth.signInWithCredential(credential);
+    final user = result.user;
+    late final String idToken;
+    try {
+      final verifiedPhone = Validators.phoneE164(user?.phoneNumber);
+      if (user == null || verifiedPhone != expectedPhone) {
+        throw const ServiceException(
+          'Firebase verified a different phone number. Start verification again.',
+        );
+      }
+      final receivedToken = await user.getIdToken(true);
+      if (receivedToken == null || receivedToken.isEmpty) {
+        throw const ServiceException(
+          'Could not obtain the Firebase phone verification token.',
+        );
+      }
+      idToken = receivedToken;
+    } finally {
+      await _auth.signOut();
+    }
+    _verifiedFirebasePhone = expectedPhone;
+    _verifiedFirebaseIdToken = idToken;
+    _phoneVerificationId = null;
+    _phoneVerificationUpdates.add(expectedPhone);
+    await _auth.signOut();
+  }
+
+  ServiceException _firebasePhoneError(FirebaseAuthException error) {
+    final message = switch (error.code) {
+      'invalid-phone-number' =>
+        'Firebase rejected this phone number. Check the number and try again.',
+      'invalid-verification-code' =>
+        'The SMS code is incorrect. Check it and try again.',
+      'session-expired' =>
+        'The SMS code expired. Request a new verification code.',
+      'too-many-requests' || 'quota-exceeded' =>
+        'SMS quota or rate limit exceeded. Please try again later.',
+      'network-request-failed' =>
+        'Network error while contacting Firebase. Check your connection.',
+      'operation-not-allowed' =>
+        'Phone Authentication is not enabled for this Firebase project.',
+      'captcha-check-failed' || 'missing-client-identifier' => 'Firebase could not verify this app. Check the Firebase Android configuration.',
+      _ => 'Firebase phone verification failed. Please try again.',
+    };
+    return ServiceException(message);
   }
 }
 
@@ -1465,6 +1642,13 @@ class MockAuthService implements AuthService {
       'Verification is unavailable in offline mode.',
     );
   }
+
+  @override
+  Future<String?> phoneVerificationIdToken({required String target}) async =>
+      null;
+
+  @override
+  Stream<String> get phoneVerificationUpdates => const Stream<String>.empty();
 }
 
 class MockTutorService implements TutorService {
@@ -1507,7 +1691,7 @@ class MockTutorService implements TutorService {
   );
 
   @override
-  Future<void> deleteMyProfileImage({bool isTutor = true}) async =>
+  Future<bool> deleteMyProfileImage({bool isTutor = true}) async =>
       throw const ServiceException(
         'Profile image removal is available only with a connected account.',
       );
@@ -2358,7 +2542,7 @@ class ApiTutorService implements TutorService {
   }
 
   @override
-  Future<void> deleteMyProfileImage({bool isTutor = true}) async {
+  Future<bool> deleteMyProfileImage({bool isTutor = true}) async {
     try {
       final response = await _client
           .delete(
@@ -2377,6 +2561,7 @@ class ApiTutorService implements TutorService {
       if (body is! Map<String, dynamic> || body['success'] != true) {
         throw const ServiceException('Invalid image removal response.');
       }
+      return body['cleanup_warning'] == true;
     } on ServiceException {
       rethrow;
     } on TimeoutException {
@@ -2928,6 +3113,18 @@ class Validators {
       return 'Enter a valid mobile number, like 17XXXXXXXX';
     }
     return null;
+  }
+
+  static String? phoneE164(String? value) {
+    if (phone(value) != null) return null;
+    var digits = value!.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('00880')) {
+      digits = digits.substring(5);
+    } else if (digits.startsWith('880')) {
+      digits = digits.substring(3);
+    }
+    if (digits.startsWith('0')) digits = digits.substring(1);
+    return '+880$digits';
   }
 
   static String? password(String? v) {
@@ -4769,6 +4966,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _pw2 = TextEditingController();
   final _emailOtp = TextEditingController();
   final _phoneOtp = TextEditingController();
+  final _tutorSubjects = TextEditingController();
+  final _tutorClassLevels = TextEditingController();
+  final _monthlyFee = TextEditingController();
 
   String _role = 'student';
   String? _area, _grade, _mode;
@@ -4781,16 +4981,46 @@ class _RegisterScreenState extends State<RegisterScreen> {
   DateTime? _emailResendAt, _phoneResendAt;
   int _emailRequestVersion = 0, _phoneRequestVersion = 0;
   Timer? _otpCooldownTimer;
+  late final StreamSubscription<String> _phoneVerificationSubscription;
 
   _NameCheck _nameCheck = _NameCheck.idle;
   Timer? _debounce;
   int _token = 0;
 
   @override
+  void initState() {
+    super.initState();
+    _phoneVerificationSubscription = Services.auth.phoneVerificationUpdates
+        .listen((verifiedPhone) {
+          if (!mounted || Validators.phoneE164(_phone.text) != verifiedPhone) {
+            return;
+          }
+          setState(() {
+            _phoneVerified = true;
+            _phoneCodeSent = false;
+            _phoneSending = false;
+            _phoneVerifying = false;
+            _phoneOtpError = null;
+          });
+        });
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
     _otpCooldownTimer?.cancel();
-    for (final c in [_name, _user, _email, _phone, _pw, _pw2]) {
+    _phoneVerificationSubscription.cancel();
+    for (final c in [
+      _name,
+      _user,
+      _email,
+      _phone,
+      _pw,
+      _pw2,
+      _tutorSubjects,
+      _tutorClassLevels,
+      _monthlyFee,
+    ]) {
       c.dispose();
     }
     _emailOtp.dispose();
@@ -4907,6 +5137,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     try {
       await Services.auth.requestOtp(channel: channel, target: target);
+      final phoneToken = isEmail
+          ? null
+          : await Services.auth.phoneVerificationIdToken(target: target);
       if (!mounted ||
           requestVersion !=
               (isEmail ? _emailRequestVersion : _phoneRequestVersion)) {
@@ -4919,7 +5152,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
           _emailResendAt = DateTime.now().add(const Duration(seconds: 60));
         } else {
           _phoneSending = false;
-          _phoneCodeSent = true;
+          _phoneVerified = phoneToken != null;
+          _phoneCodeSent = phoneToken == null;
           _phoneResendAt = DateTime.now().add(const Duration(seconds: 60));
         }
       });
@@ -5020,6 +5254,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         } else {
           _phoneVerifying = false;
           _phoneVerified = verified;
+          if (verified) {
+            _phoneOtp.clear();
+          }
           if (!verified) {
             _phoneOtpError = 'The phone code is invalid or expired.';
           }
@@ -5115,7 +5352,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
         : 'Send code';
   }
 
+  String? _validateTutorList(String? value, int maxLength, String label) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return 'Enter at least one $label.';
+    final entries = text.split(',').map((entry) => entry.trim());
+    if (entries.any((entry) => entry.isEmpty)) {
+      return 'Separate each $label with a comma.';
+    }
+    if (entries.join(', ').length > maxLength) {
+      return 'Keep $label within $maxLength characters.';
+    }
+    return null;
+  }
+
+  String? _validateTutorFee(String? value) {
+    final fee = int.tryParse(value?.trim() ?? '');
+    if (fee == null || fee < 0 || fee > 9007199254740991) {
+      return 'Enter a non-negative whole-number monthly fee.';
+    }
+    return null;
+  }
+
   Future<void> _submit() async {
+    if (_submitting) return;
     FocusScope.of(context).unfocus();
     final valid = _form.currentState!.validate();
     setState(() => _agreeError = !_agree);
@@ -5154,6 +5413,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
     setState(() => _submitting = true);
     try {
+      final firebasePhoneIdToken = await Services.auth.phoneVerificationIdToken(
+        target: _phone.text.trim(),
+      );
+      if (firebasePhoneIdToken == null) {
+        throw const ServiceException(
+          'Phone verification expired. Verify your phone number again.',
+        );
+      }
       await Services.auth.register(
         RegistrationData(
           role: _role,
@@ -5161,10 +5428,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
           username: _user.text.trim(),
           email: _email.text.trim(),
           phone: _phone.text.trim(),
+          firebasePhoneIdToken: firebasePhoneIdToken,
           password: _pw.text,
           area: _area!,
           grade: _grade,
           teachingMode: _mode,
+          tutorSubjects: _role == 'tutor' ? _tutorSubjects.text.trim() : null,
+          tutorClassLevels: _role == 'tutor'
+              ? _tutorClassLevels.text.trim()
+              : null,
+          monthlyFee: _role == 'tutor'
+              ? int.parse(_monthlyFee.text.trim())
+              : null,
         ),
       );
       if (!mounted) return;
@@ -5179,12 +5454,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _submitting = false;
         if (e.statusCode == 403) {
           _emailVerified = false;
-          _phoneVerified = false;
           _emailCodeSent = false;
-          _phoneCodeSent = false;
           _emailOtpError = e.message;
-          _phoneOtpError = e.message;
           _emailOtp.clear();
+        }
+        if (e.statusCode == 401 ||
+            e.message.contains('verified phone number')) {
+          _phoneVerified = false;
+          _phoneCodeSent = false;
+          _phoneOtpError = e.message;
           _phoneOtp.clear();
         }
         if (e.statusCode == 409 &&
@@ -5397,6 +5675,49 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     validator: Validators.required('your area'),
                   ),
                   const SizedBox(height: 14),
+                  if (_role == 'tutor') ...[
+                    TextFormField(
+                      controller: _tutorSubjects,
+                      enabled: !busy,
+                      textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.next,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      decoration: const InputDecoration(
+                        labelText: 'Subjects taught',
+                        helperText: 'Separate multiple subjects with commas.',
+                      ),
+                      validator: (value) =>
+                          _validateTutorList(value, 100, 'subject'),
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _tutorClassLevels,
+                      enabled: !busy,
+                      textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.next,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      decoration: const InputDecoration(
+                        labelText: 'Class levels taught',
+                        helperText:
+                            'Separate multiple class levels with commas.',
+                      ),
+                      validator: (value) =>
+                          _validateTutorList(value, 30, 'class level'),
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _monthlyFee,
+                      enabled: !busy,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.next,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      decoration: const InputDecoration(
+                        labelText: 'Monthly fee (৳)',
+                      ),
+                      validator: _validateTutorFee,
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                   if (_role == 'student')
                     DropdownButtonFormField<String>(
                       initialValue: _grade,
@@ -7816,7 +8137,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     if (_profileImageKey == null || _saving || _imageBusy) return;
     setState(() => _imageBusy = true);
     try {
-      await Services.tutors.deleteMyProfileImage(
+      final cleanupWarning = await Services.tutors.deleteMyProfileImage(
         isTutor: widget.profile.isTutor,
       );
       widget.onProfileImageChanged?.call(null);
@@ -7827,7 +8148,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         _selectedImageBytes = null;
         _selectedImageName = null;
       });
-      showSuccess(context, 'Profile image removed.');
+      if (cleanupWarning) {
+        showInfo(
+          context,
+          'Profile image removed, but its cloud copy could not be deleted. Please contact support.',
+        );
+      } else {
+        showSuccess(context, 'Profile image removed.');
+      }
     } on ServiceException catch (error) {
       if (mounted) showError(context, error.message);
     } catch (_) {
@@ -9120,7 +9448,11 @@ class _MainShellState extends State<MainShell> {
 }
 
 // ───────── main.dart ─────────
-void main() => runApp(const SmartTutorApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
+  runApp(const SmartTutorApp());
+}
 
 class SmartTutorApp extends StatelessWidget {
   const SmartTutorApp({super.key});
