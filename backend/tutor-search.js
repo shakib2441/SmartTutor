@@ -283,6 +283,7 @@ function createTutorSearchHandler(pool) {
                     t.is_available,
                     t.education,
                     t.experience_years,
+                    t.bio,
                     t.intro_video_url,
                     t.profile_image_key,
                     t.profile_image_url,

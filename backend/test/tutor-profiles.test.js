@@ -4,7 +4,10 @@ const { test } = require('node:test');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { requireAuth } = require('../auth');
-const { createTutorProfileHandler } = require('../tutor-profiles');
+const {
+    createTutorProfileHandler,
+    createTutorProfileUpdateHandler,
+} = require('../tutor-profiles');
 
 function response() {
     return {
@@ -22,6 +25,18 @@ const validProfile = {
     subject: 'Physics',
     class_level: 'Class 9',
     monthly_fee: 2500,
+};
+const validUpdate = {
+    subject: 'Physics',
+    class_level: 'Class 9',
+    location: 'Pahartali',
+    monthly_fee: 2500,
+    education: 'BSc Physics',
+    experience_years: 4,
+    teaching_mode: 'online',
+    bio: 'Concept-focused lessons.',
+    intro_video_url: 'https://youtu.be/aqz-KE-bpKQ',
+    is_available: true,
 };
 
 test('new tutor profile is owned by the authenticated tutor, ignoring body user_id', async () => {
@@ -154,4 +169,121 @@ test('one-profile-per-tutor unique constraint is reported as a conflict', async 
     await createTutorProfileHandler(pool)(request({ body: validProfile }), res);
     assert.equal(res.statusCode, 409);
     assert.match(res.body.message, /already have a tutor profile/i);
+});
+
+function updatePool({ profileExists = true } = {}) {
+    const calls = [];
+    const client = {
+        async query(sql, values = []) {
+            calls.push({ sql, values });
+            if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+                return { rows: [] };
+            }
+            if (sql.includes('FROM users') && sql.includes('FOR UPDATE')) {
+                return { rows: [{ id: 16 }] };
+            }
+            if (sql.includes('FROM tutors') && sql.includes('FOR UPDATE')) {
+                return { rows: profileExists ? [{ id: 31 }] : [] };
+            }
+            if (sql.startsWith('UPDATE tutors')) return { rows: [{ id: 31 }] };
+            if (sql.startsWith('UPDATE users')) return { rows: [{ id: 16 }] };
+            if (sql.includes('SELECT t.id, t.user_id')) {
+                return { rows: [{
+                    id: 31,
+                    user_id: 16,
+                    name: 'Tutor Test',
+                    subject: 'Physics',
+                    class_level: 'Class 9',
+                    location: 'Pahartali',
+                    monthly_fee: '2500',
+                    is_available: true,
+                    education: 'BSc Physics',
+                    experience_years: 4,
+                    bio: 'Concept-focused lessons.',
+                    intro_video_url: 'https://youtu.be/aqz-KE-bpKQ',
+                    teaching_mode: 'online',
+                }] };
+            }
+            throw new Error(`Unexpected query: ${sql}`);
+        },
+        release() {},
+    };
+    return {
+        calls,
+        pool: { async connect() { return client; } },
+    };
+}
+
+test('authenticated tutor updates only the profile linked to the JWT subject', async () => {
+    const ctx = updatePool();
+    const res = response();
+    await createTutorProfileUpdateHandler(ctx.pool)(
+        request({ body: { ...validUpdate, user_id: 999, tutor_id: 999 } }),
+        res
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.tutor.id, 31);
+    assert.equal(res.body.tutor.bio, validUpdate.bio);
+    const tutorUpdate = ctx.calls.find((call) => call.sql.startsWith('UPDATE tutors'));
+    assert.match(tutorUpdate.sql, /WHERE id = \$10\s+AND user_id = \$11/);
+    assert.deepEqual(tutorUpdate.values, [
+        'Physics',
+        'Class 9',
+        'Pahartali',
+        2500,
+        'BSc Physics',
+        4,
+        'Concept-focused lessons.',
+        'https://youtu.be/aqz-KE-bpKQ',
+        true,
+        31,
+        16,
+    ]);
+    const userUpdate = ctx.calls.find((call) => call.sql.startsWith('UPDATE users'));
+    assert.deepEqual(userUpdate.values, ['Pahartali', 'online', 16]);
+    assert.equal(ctx.calls.at(-1).sql, 'COMMIT');
+});
+
+test('tutor profile update rejects student roles, invalid fields, and missing profiles', async () => {
+    let connected = false;
+    const pool = {
+        async connect() {
+            connected = true;
+            throw new Error('unexpected connection');
+        },
+    };
+    const student = response();
+    await createTutorProfileUpdateHandler(pool)(
+        request({ role: 'student', body: validUpdate }),
+        student
+    );
+    assert.equal(student.statusCode, 403);
+    assert.equal(connected, false);
+
+    const invalid = response();
+    await createTutorProfileUpdateHandler(pool)(
+        request({ body: { ...validUpdate, monthly_fee: 2500.5 } }),
+        invalid
+    );
+    assert.equal(invalid.statusCode, 400);
+    assert.equal(connected, false);
+
+    const badVideo = response();
+    await createTutorProfileUpdateHandler(pool)(
+        request({ body: { ...validUpdate, intro_video_url: 'https://video.example/watch' } }),
+        badVideo
+    );
+    assert.equal(badVideo.statusCode, 400);
+    assert.equal(connected, false);
+
+    const missingContext = updatePool({ profileExists: false });
+    const missing = response();
+    await createTutorProfileUpdateHandler(missingContext.pool)(
+        request({ body: validUpdate }),
+        missing
+    );
+    assert.equal(missing.statusCode, 404);
+    assert.equal(missingContext.calls.at(-1).sql, 'ROLLBACK');
+    assert.equal(missingContext.calls.some((call) => call.sql.startsWith('UPDATE tutors')), false);
 });

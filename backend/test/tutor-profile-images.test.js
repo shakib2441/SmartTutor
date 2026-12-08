@@ -350,8 +350,8 @@ test('tutor profile and discovery queries include the persisted cloud URL', asyn
     const profileSource = await fs.readFile(path.join(__dirname, '..', 'tutor-profiles.js'), 'utf8');
     const bookingSource = await fs.readFile(path.join(__dirname, '..', 'bookings.js'), 'utf8');
     assert.match(searchSource, /t\.profile_image_key,\s+t\.profile_image_url/);
-    assert.match(profileSource, /profile_image_key, profile_image_url,\s+latitude, longitude/);
-    assert.match(serverSource, /profile_image_key,\s+profile_image_url,\s+latitude,/);
+    assert.match(profileSource, /t\.profile_image_key,\s+t\.profile_image_url,\s+t\.latitude, t\.longitude/);
+    assert.match(serverSource, /t\.profile_image_key,\s+t\.profile_image_url,\s+t\.latitude,/);
     assert.match(serverSource, /profile_image_key, profile_image_url, created_at/);
     assert.match(bookingSource, /t\.profile_image_key, t\.profile_image_url/);
 });

@@ -54,7 +54,8 @@ void main() {
     final editButton = find.byWidgetPredicate(
       (widget) =>
           widget is Text &&
-          RegExp(r'Edit (student|tutor) profile').hasMatch(widget.data ?? ''),
+          RegExp(r'Edit (student profile|account details)')
+              .hasMatch(widget.data ?? ''),
     );
     await tester.scrollUntilVisible(
       editButton,
@@ -76,7 +77,10 @@ void main() {
       expect(find.text('Grade level'), findsOneWidget);
       expect(find.text('Learning profile'), findsOneWidget);
       expect(find.text('Teaching profile'), findsNothing);
-      expect(find.text('Your learning details and student account'), findsOneWidget);
+      expect(
+        find.text('Your learning details and student account'),
+        findsOneWidget,
+      );
       await tester.scrollUntilVisible(
         find.text('Upload documents'),
         220,
@@ -120,7 +124,10 @@ void main() {
       expect(find.text('Teaching profile'), findsOneWidget);
       expect(find.text('Learning profile'), findsNothing);
       expect(find.text('Experience'), findsOneWidget);
-      expect(find.text('Your teaching details and tutor profile photo'), findsOneWidget);
+      expect(
+        find.text('Your teaching details and tutor profile photo'),
+        findsOneWidget,
+      );
       await tester.scrollUntilVisible(
         find.text('Account details'),
         220,
@@ -132,6 +139,12 @@ void main() {
       expect(find.text('Class level'), findsOneWidget);
       expect(find.text('Grade level'), findsNothing);
       expect(find.text('TR'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Edit Profile'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Edit Profile'), findsOneWidget);
 
       await openEditScreen(tester);
 

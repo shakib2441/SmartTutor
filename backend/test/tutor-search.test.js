@@ -58,6 +58,7 @@ test('applies fee, rating, availability, and existing filters consistently to co
     assert.match(calls[0].sql, /LOWER\(TRIM\(u\.teaching_mode\)\) = ANY\(\$7::text\[\]\)/);
     assert.doesNotMatch(calls[0].sql, /t\.is_available/);
     assert.equal(calls[1].sql.includes(calls[0].sql.split('WHERE ')[1]), true);
+    assert.match(calls[1].sql, /t\.bio/);
     assert.deepEqual(calls[0].values, [
         'Class 10',
         'Physics',

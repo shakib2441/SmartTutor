@@ -35,7 +35,11 @@ const { createCloudinaryProfileImageStorage } = require('./cloudinary-profile-im
 const { createTutorProfileImageStorage } = require('./tutor-profile-image-storage');
 const { createTutorProfileImageHandlers } = require('./tutor-profile-images');
 const { createBookingHandlers } = require('./bookings');
-const { createTutorProfileHandler } = require('./tutor-profiles');
+const { createReportHandlers } = require('./reports');
+const {
+    createTutorProfileHandler,
+    createTutorProfileUpdateHandler,
+} = require('./tutor-profiles');
 const { createNotificationHandlers } = require('./notifications');
 const { createTutorSearchHandler } = require('./tutor-search');
 const { createTutorRecommendationsHandler } = require('./tutor-recommendations');
@@ -68,6 +72,16 @@ app.post('/api/bookings', requireAuth, bookingHandlers.create);
 app.get('/api/bookings/my', requireAuth, bookingHandlers.list);
 app.patch('/api/bookings/:id/respond', requireAuth, bookingHandlers.respond);
 app.patch('/api/bookings/:id/cancel', requireAuth, bookingHandlers.cancel);
+
+const reportHandlers = createReportHandlers(pool);
+app.get('/api/reports/tutors.pdf', requireAuth, reportHandlers.tutors);
+app.get('/api/reports/students/me.pdf', requireAuth, reportHandlers.student);
+app.get('/api/reports/bookings.pdf', requireAuth, reportHandlers.bookings);
+app.get(
+    '/api/reports/bookings/monthly-summary.pdf',
+    requireAuth,
+    reportHandlers.monthlyBookings
+);
 
 const notificationHandlers = createNotificationHandlers(pool);
 app.get('/api/notifications', requireAuth, notificationHandlers.list);
@@ -158,6 +172,7 @@ app.post('/api/assistant/chat', requireAuth, createTutorAssistantHandler(pool));
 
 // Create a tutor profile for the authenticated tutor.
 app.post('/api/tutors/me', requireAuth, createTutorProfileHandler(pool));
+app.put('/api/tutors/me', requireAuth, createTutorProfileUpdateHandler(pool));
 
 
 // Get the authenticated tutor's own profile.
@@ -174,29 +189,32 @@ app.get('/api/tutors/me', requireAuth, async (req, res) => {
 
         const result = await pool.query(
             `SELECT
-                id,
-                user_id,
-                name,
-                subject,
-                class_level,
-                location,
-                monthly_fee,
-                rating,
-                is_available,
-                education,
-                experience_years,
-                intro_video_url,
-                profile_image_key,
-                profile_image_url,
-                latitude,
-                longitude,
+                t.id,
+                t.user_id,
+                t.name,
+                t.subject,
+                t.class_level,
+                t.location,
+                t.monthly_fee,
+                t.rating,
+                t.is_available,
+                t.education,
+                t.experience_years,
+                t.bio,
+                t.intro_video_url,
+                t.profile_image_key,
+                t.profile_image_url,
+                t.latitude,
+                t.longitude,
+                u.teaching_mode,
                 (
                     SELECT COUNT(*)::int
                     FROM tutor_ratings tr
-                    WHERE tr.tutor_id = tutors.id
+                    WHERE tr.tutor_id = t.id
                 ) AS review_count
-             FROM tutors
-             WHERE user_id = $1
+             FROM tutors t
+             JOIN users u ON u.id = t.user_id AND u.role = 'tutor'
+             WHERE t.user_id = $1
              LIMIT 1`,
             [userId]
         );

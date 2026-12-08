@@ -143,6 +143,7 @@ test('handler uses student profile preferences, accepts valid overrides, and lim
     assert.equal(res.statusCode, 200);
     assert.deepEqual(calls[0].values, [7]);
     assert.match(calls[1].sql, /WHERE t\.is_available = TRUE/);
+    assert.match(calls[1].sql, /t\.bio/);
     assert.doesNotMatch(calls[1].sql, /tutor_comments|comment_text/i);
     assert.equal(res.body.preferences.location, 'Khulshi');
     assert.equal(res.body.preferences.classLevel, 'Class 10');

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
@@ -15,6 +16,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:printing/printing.dart';
 
 import 'config/api_config.dart';
 import 'models/in_app_notification.dart';
@@ -147,7 +149,7 @@ class Tutor {
   final String? profileImageKey;
   final String? cloudProfileImageUrl;
 
-  // ── Not provided by the API ──
+  // ── Optional tutor details ──
   final String? mode, education, bio, introVideoUrl;
   final int? experienceYears, reviewCount, sampleMatch;
   final double? distanceKm;
@@ -210,6 +212,7 @@ class Tutor {
       cloudProfileImageUrl: _asText(json['profile_image_url']),
       mode: _asText(json['teaching_mode']),
       education: _asText(json['education']),
+      bio: _asText(json['bio']),
       introVideoUrl: _asText(json['intro_video_url']),
       experienceYears: _asInt(json['experience_years']),
       latitude: _asDouble(json['latitude']),
@@ -219,6 +222,45 @@ class Tutor {
 
   String? get profileImageUrl =>
       cloudProfileImageUrl ?? tutorProfileImageUrl(profileImageKey);
+}
+
+class TutorProfileUpdate {
+  final String subject;
+  final String classLevel;
+  final String location;
+  final int monthlyFee;
+  final String teachingMode;
+  final String? education;
+  final int? experienceYears;
+  final String? bio;
+  final String? introVideoUrl;
+  final bool isAvailable;
+
+  const TutorProfileUpdate({
+    required this.subject,
+    required this.classLevel,
+    required this.location,
+    required this.monthlyFee,
+    required this.teachingMode,
+    required this.education,
+    required this.experienceYears,
+    required this.bio,
+    required this.introVideoUrl,
+    required this.isAvailable,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'subject': subject,
+    'class_level': classLevel,
+    'location': location,
+    'monthly_fee': monthlyFee,
+    'teaching_mode': teachingMode,
+    'education': education,
+    'experience_years': experienceYears,
+    'bio': bio,
+    'intro_video_url': introVideoUrl,
+    'is_available': isAvailable,
+  };
 }
 
 class TutorRecommendation {
@@ -855,6 +897,7 @@ abstract class TutorService {
   });
   Future<PagedResult<Tutor>> search(TutorQuery query);
   Future<Tutor?> myTutorProfile();
+  Future<Tutor> updateMyTutorProfile(TutorProfileUpdate profile);
   Future<TutorProfileImage> uploadMyProfileImage({
     required Uint8List bytes,
     required String filename,
@@ -904,6 +947,51 @@ abstract class ProfileService {
   Future<UserProfile> updateProfile(UserProfile profile);
   Future<AppSettings> getSettings();
   Future<void> saveSettings(AppSettings settings);
+}
+
+enum ReportKind {
+  tutors(
+    'Tutor Report',
+    'Tutor profile details and availability.',
+    '/api/reports/tutors.pdf',
+    'smarttutor-tutors.pdf',
+  ),
+  student(
+    'Student Report',
+    'Your account and registration information.',
+    '/api/reports/students/me.pdf',
+    'smarttutor-student.pdf',
+  ),
+  bookings(
+    'Booking Report',
+    'Booking details visible to your account.',
+    '/api/reports/bookings.pdf',
+    'smarttutor-bookings.pdf',
+  ),
+  monthlyBookings(
+    'Monthly Booking Summary',
+    'Your booking totals by month and status.',
+    '/api/reports/bookings/monthly-summary.pdf',
+    'smarttutor-monthly-bookings.pdf',
+  );
+
+  const ReportKind(this.title, this.description, this.endpoint, this.filename);
+
+  final String title;
+  final String description;
+  final String endpoint;
+  final String filename;
+}
+
+class ReportPdf {
+  final String filename;
+  final Uint8List bytes;
+
+  const ReportPdf({required this.filename, required this.bytes});
+}
+
+abstract class ReportsService {
+  Future<ReportPdf> generate(ReportKind kind);
 }
 
 String? _profileTeachingMode(Object? value) =>
@@ -1720,6 +1808,12 @@ class MockTutorService implements TutorService {
   Future<Tutor?> myTutorProfile() async => null;
 
   @override
+  Future<Tutor> updateMyTutorProfile(TutorProfileUpdate profile) async =>
+      throw const ServiceException(
+        'Tutor profile updates are available only with a connected account.',
+      );
+
+  @override
   Future<TutorProfileImage> uploadMyProfileImage({
     required Uint8List bytes,
     required String filename,
@@ -2471,23 +2565,27 @@ class ApiTutorService implements TutorService {
     try {
       final predictions = await _mlScorer.score(
         preferences,
-        recommendations.map((recommendation) {
-          final tutor = recommendation.tutor;
-          return <String, dynamic>{
-            'subject': tutor.subjects.join(', '),
-            'class_level': tutor.classLevel,
-            'location': tutor.area,
-            'monthly_fee': tutor.monthlyFee,
-            'teaching_mode': tutor.mode,
-            'rating': tutor.rating,
-            'is_available': tutor.isAvailable,
-            'experience_years': tutor.experienceYears,
-            'review_count': tutor.reviewCount,
-          };
-        }).toList(growable: false),
+        recommendations
+            .map((recommendation) {
+              final tutor = recommendation.tutor;
+              return <String, dynamic>{
+                'subject': tutor.subjects.join(', '),
+                'class_level': tutor.classLevel,
+                'location': tutor.area,
+                'monthly_fee': tutor.monthlyFee,
+                'teaching_mode': tutor.mode,
+                'rating': tutor.rating,
+                'is_available': tutor.isAvailable,
+                'experience_years': tutor.experienceYears,
+                'review_count': tutor.reviewCount,
+              };
+            })
+            .toList(growable: false),
       );
       if (predictions.length != recommendations.length ||
-          predictions.any((score) => !score.isFinite || score < 0 || score > 1)) {
+          predictions.any(
+            (score) => !score.isFinite || score < 0 || score > 1,
+          )) {
         throw const FormatException('Invalid tutor model score batch.');
       }
       final ranked = [
@@ -2562,6 +2660,29 @@ class ApiTutorService implements TutorService {
           String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP';
     }
     return false;
+  }
+
+  @override
+  Future<Tutor> updateMyTutorProfile(TutorProfileUpdate profile) async {
+    final response = await _authenticatedPut(
+      ApiConfig.uri('/api/tutors/me'),
+      profile.toJson(),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _httpError(response);
+    }
+
+    final body = _decode(response.bodyBytes);
+    if (body is! Map<String, dynamic> ||
+        body['success'] != true ||
+        body['tutor'] is! Map<String, dynamic>) {
+      throw const ServiceException('Invalid tutor profile update response.');
+    }
+    try {
+      return Tutor.fromJson(body['tutor'] as Map<String, dynamic>);
+    } on FormatException {
+      throw const ServiceException('Invalid tutor profile update response.');
+    }
   }
 
   @override
@@ -3029,6 +3150,35 @@ class ApiTutorService implements TutorService {
     }
   }
 
+  Future<http.Response> _authenticatedPut(
+    Uri uri,
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      return await _client
+          .put(
+            uri,
+            headers: await _authHeaders(json: true),
+            body: jsonEncode(body),
+          )
+          .timeout(ApiConfig.requestTimeout);
+    } on TimeoutException {
+      throw const ServiceException(
+        'The server took too long to respond. Please try again.',
+      );
+    } on http.ClientException {
+      throw ServiceException(
+        'Could not reach the server at ${ApiConfig.baseUrl}.',
+      );
+    } on ServiceException {
+      rethrow;
+    } catch (_) {
+      throw const ServiceException(
+        'A network error occurred. Please try again.',
+      );
+    }
+  }
+
   // Convert backend JSON into TutorComment.
   TutorComment _parseComment(Map<String, dynamic> json) {
     return TutorComment.tryParse(json) ??
@@ -3142,6 +3292,100 @@ class ApiTutorService implements TutorService {
   }
 }
 
+class ApiReportsService implements ReportsService {
+  static const _reportTimeout = Duration(minutes: 2);
+
+  ApiReportsService({http.Client? client, this.tokenProvider})
+    : _client = client ?? http.Client();
+
+  final http.Client _client;
+  final Future<String?> Function()? tokenProvider;
+
+  Future<String> _accessToken() async {
+    final token = tokenProvider == null
+        ? await _storedAccessToken()
+        : await tokenProvider!();
+    if (token == null || token.isEmpty) {
+      throw const ServiceException(
+        'Your session has expired. Please log in again.',
+      );
+    }
+    return token;
+  }
+
+  Future<String?> _storedAccessToken() async {
+    final auth = Services.auth;
+    if (auth is! RestAuthService) {
+      throw const ServiceException('Please log in to continue.');
+    }
+    if (auth.token == null || auth.token!.isEmpty) {
+      await auth.restoreToken();
+    }
+    return auth.token;
+  }
+
+  @override
+  Future<ReportPdf> generate(ReportKind kind) async {
+    final token = await _accessToken();
+    late final http.Response response;
+    try {
+      response = await _client
+          .get(
+            ApiConfig.uri(kind.endpoint),
+            headers: {
+              'Accept': 'application/pdf',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(_reportTimeout);
+    } on TimeoutException {
+      throw const ServiceException(
+        'The server took too long to generate this report.',
+      );
+    } on http.ClientException {
+      throw ServiceException(
+        'Could not reach the server at ${ApiConfig.baseUrl}.',
+      );
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ServiceException(
+        _reportErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    }
+    final contentType = response.headers['content-type']?.toLowerCase() ?? '';
+    if (!contentType.contains('application/pdf') ||
+        response.bodyBytes.length < 5 ||
+        String.fromCharCodes(response.bodyBytes.take(5)) != '%PDF-') {
+      throw const ServiceException(
+        'The server returned an invalid PDF report.',
+      );
+    }
+    return ReportPdf(filename: kind.filename, bytes: response.bodyBytes);
+  }
+
+  String _reportErrorMessage(http.Response response) {
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map<String, dynamic> &&
+          decoded['message'] is String &&
+          (decoded['message'] as String).trim().isNotEmpty) {
+        return (decoded['message'] as String).trim();
+      }
+    } on FormatException {
+      // Fall through to the safe status-based message.
+    }
+    if (response.statusCode == 401) {
+      return 'Your session has expired. Please log in again.';
+    }
+    if (response.statusCode == 403) {
+      return 'You are not authorized to access this report.';
+    }
+    return 'Could not generate the requested report.';
+  }
+}
+
 // ───────── services/services.dart ─────────
 /// Single place that decides which implementation the app uses.
 /// Later: `static AuthService auth = RestAuthService(baseUrl: ...);`
@@ -3149,12 +3393,11 @@ class Services {
   Services._();
 
   static AuthService auth = RestAuthService();
-  static TutorService tutors = ApiTutorService(
-    mlScorer: TfliteTutorMlScorer(),
-  );
+  static TutorService tutors = ApiTutorService(mlScorer: TfliteTutorMlScorer());
   static BookingService bookings = RestBookingService();
   static ChatService chat = RestChatService();
   static ProfileService profile = RestProfileService();
+  static ReportsService reports = ApiReportsService();
 }
 
 // ───────── utils/validators.dart ─────────
@@ -3256,6 +3499,107 @@ class Validators {
 
   static String? Function(String?) required(String label) =>
       (v) => (v == null || v.trim().isEmpty) ? 'Select $label' : null;
+
+  static String? tutorSubject(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return 'Enter a subject';
+    if (text.length > 100) return 'Subject must be 100 characters or fewer';
+    return null;
+  }
+
+  static String? tutorClassLevel(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return 'Enter a class level';
+    if (text.length > 30) return 'Class level must be 30 characters or fewer';
+    return null;
+  }
+
+  static String? tutorLocation(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return 'Enter a location';
+    if (text.length > 100) return 'Location must be 100 characters or fewer';
+    return null;
+  }
+
+  static String? tutorMonthlyFee(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return 'Enter a monthly fee';
+    if (!RegExp(r'^\d+$').hasMatch(text)) {
+      return 'Enter a whole number for the monthly fee';
+    }
+    final fee = int.tryParse(text);
+    if (fee == null || fee > 1000000000) {
+      return 'Monthly fee must be between 0 and 1000000000';
+    }
+    return null;
+  }
+
+  static String? tutorEducation(String? value) {
+    if ((value?.trim().length ?? 0) > 150) {
+      return 'Education must be 150 characters or fewer';
+    }
+    return null;
+  }
+
+  static String? tutorExperienceYears(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return null;
+    if (!RegExp(r'^\d+$').hasMatch(text)) {
+      return 'Enter whole years of experience';
+    }
+    final years = int.tryParse(text);
+    if (years == null || years > 60) {
+      return 'Experience must be between 0 and 60 years';
+    }
+    return null;
+  }
+
+  static String? tutorBio(String? value) {
+    if ((value?.trim().length ?? 0) > 1000) {
+      return 'Introduction must be 1000 characters or fewer';
+    }
+    return null;
+  }
+
+  static String? youtubeVideoUrl(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return null;
+    if (text.length > 500) return 'Video URL must be 500 characters or fewer';
+    final uri = Uri.tryParse(text);
+    if (uri == null ||
+        !uri.hasScheme ||
+        !['http', 'https'].contains(uri.scheme.toLowerCase()) ||
+        uri.userInfo.isNotEmpty) {
+      return 'Enter a valid YouTube video URL';
+    }
+
+    const hosts = {
+      'youtube.com',
+      'www.youtube.com',
+      'm.youtube.com',
+      'youtube-nocookie.com',
+      'www.youtube-nocookie.com',
+      'youtu.be',
+    };
+    if (!hosts.contains(uri.host.toLowerCase())) {
+      return 'Enter a valid YouTube video URL';
+    }
+    final videoIdPattern = RegExp(r'^[A-Za-z0-9_-]{11}$');
+    final host = uri.host.toLowerCase();
+    final validVideo = host == 'youtu.be'
+        ? uri.pathSegments.isNotEmpty &&
+              videoIdPattern.hasMatch(uri.pathSegments.first)
+        : uri.path == '/watch'
+        ? videoIdPattern.hasMatch(uri.queryParameters['v'] ?? '')
+        : uri.pathSegments.length == 2 &&
+              const {
+                'embed',
+                'shorts',
+                'live',
+              }.contains(uri.pathSegments.first) &&
+              videoIdPattern.hasMatch(uri.pathSegments.last);
+    return validVideo ? null : 'Enter a valid YouTube video URL';
+  }
 
   /// 0 (empty) to 4 (strong).
   static int passwordStrength(String s) {
@@ -3697,10 +4041,7 @@ class TutorCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         onTap: () => Navigator.push(
           context,
-          smoothPageRoute<void>(
-            context,
-            builder: (_) => TutorProfileScreen(t),
-          ),
+          smoothPageRoute<void>(context, builder: (_) => TutorProfileScreen(t)),
         ),
         child: Ink(
           padding: const EdgeInsets.all(14),
@@ -8125,6 +8466,260 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 }
 
 // ───────── screens/edit_profile_screen.dart ─────────
+class EditTutorProfileScreen extends StatefulWidget {
+  final Tutor tutor;
+
+  const EditTutorProfileScreen({required this.tutor, super.key});
+
+  @override
+  State<EditTutorProfileScreen> createState() => _EditTutorProfileScreenState();
+}
+
+class _EditTutorProfileScreenState extends State<EditTutorProfileScreen> {
+  final _form = GlobalKey<FormState>();
+  late final _subject = TextEditingController(
+    text: widget.tutor.subjects.join(', '),
+  );
+  late final _classLevel = TextEditingController(
+    text: widget.tutor.classLevel ?? '',
+  );
+  late final _location = TextEditingController(text: widget.tutor.area);
+  late final _monthlyFee = TextEditingController(
+    text: widget.tutor.monthlyFee.toString(),
+  );
+  late final _education = TextEditingController(
+    text: widget.tutor.education ?? '',
+  );
+  late final _experienceYears = TextEditingController(
+    text: widget.tutor.experienceYears?.toString() ?? '',
+  );
+  late final _bio = TextEditingController(text: widget.tutor.bio ?? '');
+  late final _introVideoUrl = TextEditingController(
+    text: widget.tutor.introVideoUrl ?? '',
+  );
+  late String _teachingMode = _teachingModeLabel(widget.tutor.mode);
+  late bool _isAvailable = widget.tutor.isAvailable;
+  bool _saving = false;
+  String? _error;
+
+  String _teachingModeLabel(String? value) =>
+      switch (value?.trim().toLowerCase()) {
+        'home' || 'offline' => 'Home',
+        'online' => 'Online',
+        _ => 'Both',
+      };
+
+  @override
+  void dispose() {
+    for (final controller in [
+      _subject,
+      _classLevel,
+      _location,
+      _monthlyFee,
+      _education,
+      _experienceYears,
+      _bio,
+      _introVideoUrl,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    FocusScope.of(context).unfocus();
+    if (!_form.currentState!.validate()) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await Services.tutors.updateMyTutorProfile(
+        TutorProfileUpdate(
+          subject: _subject.text.trim(),
+          classLevel: _classLevel.text.trim(),
+          location: _location.text.trim(),
+          monthlyFee: int.parse(_monthlyFee.text.trim()),
+          teachingMode: _teachingMode.toLowerCase(),
+          education: _education.text.trim().isEmpty
+              ? null
+              : _education.text.trim(),
+          experienceYears: _experienceYears.text.trim().isEmpty
+              ? null
+              : int.parse(_experienceYears.text.trim()),
+          bio: _bio.text.trim().isEmpty ? null : _bio.text.trim(),
+          introVideoUrl: _introVideoUrl.text.trim().isEmpty
+              ? null
+              : _introVideoUrl.text.trim(),
+          isAvailable: _isAvailable,
+        ),
+      );
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } on ServiceException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Could not update your tutor profile. Please try again.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Edit Profile')),
+    body: SafeArea(
+      child: ResponsiveCenter(
+        child: Form(
+          key: _form,
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              TextFormField(
+                key: const ValueKey('tutor-subject'),
+                controller: _subject,
+                enabled: !_saving,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(labelText: 'Subject'),
+                validator: Validators.tutorSubject,
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('tutor-class-level'),
+                controller: _classLevel,
+                enabled: !_saving,
+                decoration: const InputDecoration(labelText: 'Class level'),
+                validator: Validators.tutorClassLevel,
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('tutor-location'),
+                controller: _location,
+                enabled: !_saving,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(labelText: 'Location'),
+                validator: Validators.tutorLocation,
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('tutor-monthly-fee'),
+                controller: _monthlyFee,
+                enabled: !_saving,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Monthly fee (BDT)',
+                ),
+                validator: Validators.tutorMonthlyFee,
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('tutor-education'),
+                controller: _education,
+                enabled: !_saving,
+                textCapitalization: TextCapitalization.words,
+                maxLength: 150,
+                decoration: const InputDecoration(
+                  labelText: 'Education / Qualification (optional)',
+                ),
+                validator: Validators.tutorEducation,
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('tutor-experience'),
+                controller: _experienceYears,
+                enabled: !_saving,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Experience (years, optional)',
+                ),
+                validator: Validators.tutorExperienceYears,
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('tutor-teaching-mode'),
+                initialValue: _teachingMode,
+                decoration: const InputDecoration(labelText: 'Teaching mode'),
+                items: teachingModes
+                    .map(
+                      (mode) =>
+                          DropdownMenuItem(value: mode, child: Text(mode)),
+                    )
+                    .toList(),
+                onChanged: _saving
+                    ? null
+                    : (mode) =>
+                          setState(() => _teachingMode = mode ?? _teachingMode),
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('tutor-bio'),
+                controller: _bio,
+                enabled: !_saving,
+                maxLength: 1000,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  labelText: 'Introduction / Bio (optional)',
+                  alignLabelWithHint: true,
+                ),
+                validator: Validators.tutorBio,
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('tutor-video-url'),
+                controller: _introVideoUrl,
+                enabled: !_saving,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'YouTube introduction video URL (optional)',
+                ),
+                validator: Validators.youtubeVideoUrl,
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                key: const ValueKey('tutor-availability'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Available for new students'),
+                value: _isAvailable,
+                onChanged: _saving
+                    ? null
+                    : (available) => setState(() => _isAvailable = available),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: C.danger)),
+              ],
+              const SizedBox(height: 18),
+              AnimatedButtonInteraction(
+                enabled: !_saving,
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Save changes'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class EditProfileScreen extends StatefulWidget {
   final UserProfile profile;
   final Tutor? tutorProfile;
@@ -8611,6 +9206,250 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 }
 
 // ───────── screens/settings_screen.dart ─────────
+class ReportsScreen extends StatefulWidget {
+  const ReportsScreen({super.key, this.profileService, this.reportsService});
+
+  final ProfileService? profileService;
+  final ReportsService? reportsService;
+
+  @override
+  State<ReportsScreen> createState() => _ReportsScreenState();
+}
+
+class _ReportsScreenState extends State<ReportsScreen> {
+  bool _loadingRole = true;
+  String? _role;
+  String? _loadError;
+  ReportKind? _generating;
+
+  ProfileService get _profileService =>
+      widget.profileService ?? Services.profile;
+  ReportsService get _reportsService =>
+      widget.reportsService ?? Services.reports;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRole();
+  }
+
+  Future<void> _loadRole() async {
+    setState(() {
+      _loadingRole = true;
+      _loadError = null;
+    });
+    try {
+      final profile = await _profileService.getProfile();
+      if (!mounted) return;
+      final role = profile.normalizedRole;
+      setState(() {
+        _role = role == 'student' || role == 'tutor' ? role : null;
+        _loadError = _role == null
+            ? 'Reports are unavailable for this account.'
+            : null;
+        _loadingRole = false;
+      });
+    } on ServiceException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = error.message;
+        _loadingRole = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = 'Could not load your account. Please try again.';
+        _loadingRole = false;
+      });
+    }
+  }
+
+  Future<void> _generateReport(ReportKind kind) async {
+    setState(() => _generating = kind);
+    try {
+      final report = await _reportsService.generate(kind);
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ReportPreviewScreen(kind: kind, report: report),
+        ),
+      );
+    } on ServiceException catch (error) {
+      if (mounted) showError(context, error.message);
+    } catch (_) {
+      if (mounted) {
+        showError(context, 'Could not generate the report. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _generating = null);
+    }
+  }
+
+  List<ReportKind> _availableReports() => switch (_role) {
+    'student' => ReportKind.values,
+    'tutor' => [
+      ReportKind.tutors,
+      ReportKind.bookings,
+      ReportKind.monthlyBookings,
+    ],
+    _ => const [],
+  };
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Reports')),
+    body: SafeArea(
+      child: _loadingRole
+          ? const Center(child: CircularProgressIndicator())
+          : _loadError != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_loadError!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _loadRole,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                Text(
+                  'Generate a PDF report from your SmartTutor records.',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 12),
+                for (final kind in _availableReports())
+                  Card(
+                    color: Colors.white,
+                    child: ListTile(
+                      leading: Icon(
+                        kind == ReportKind.monthlyBookings
+                            ? Icons.bar_chart_outlined
+                            : Icons.picture_as_pdf_outlined,
+                        color: C.sea,
+                      ),
+                      title: Text(kind.title),
+                      subtitle: Text(kind.description),
+                      trailing: _generating == kind
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.chevron_right),
+                      enabled: _generating == null,
+                      onTap: _generating == null
+                          ? () => _generateReport(kind)
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
+    ),
+  );
+}
+
+class ReportPreviewScreen extends StatefulWidget {
+  const ReportPreviewScreen({
+    required this.kind,
+    required this.report,
+    super.key,
+  });
+
+  final ReportKind kind;
+  final ReportPdf report;
+
+  @override
+  State<ReportPreviewScreen> createState() => _ReportPreviewScreenState();
+}
+
+class _ReportPreviewScreenState extends State<ReportPreviewScreen> {
+  bool _busy = false;
+
+  Future<void> _share() async {
+    setState(() => _busy = true);
+    try {
+      await Printing.sharePdf(
+        bytes: widget.report.bytes,
+        filename: widget.report.filename,
+        subject: widget.kind.title,
+      );
+    } catch (_) {
+      if (mounted) showError(context, 'Could not share this PDF.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _save() async {
+    setState(() => _busy = true);
+    try {
+      final savedFile = await FilePicker.saveFile(
+        fileName: widget.report.filename,
+        mimeType: 'application/pdf',
+        dialogTitle: 'Save ${widget.kind.title}',
+        allowedExtensions: const ['pdf'],
+        bytes: widget.report.bytes,
+      );
+      if (!mounted || savedFile == null) return;
+      showSuccess(context, 'PDF saved successfully.');
+    } catch (_) {
+      if (mounted) showError(context, 'Could not save this PDF.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(widget.kind.title),
+      actions: [
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          )
+        else ...[
+          IconButton(
+            tooltip: 'Share PDF',
+            onPressed: _share,
+            icon: const Icon(Icons.share_outlined),
+          ),
+          IconButton(
+            tooltip: 'Save PDF',
+            onPressed: _save,
+            icon: const Icon(Icons.download_outlined),
+          ),
+        ],
+      ],
+    ),
+    body: PdfPreview(
+      build: (_) async => widget.report.bytes,
+      allowPrinting: false,
+      allowSharing: false,
+      canChangePageFormat: false,
+      canChangeOrientation: false,
+      canDebug: false,
+      useActions: false,
+      pdfFileName: widget.report.filename,
+    ),
+  );
+}
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -8818,6 +9657,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _editTutorProfile() async {
+    final tutor = _tutorProfile;
+    if (tutor == null) {
+      showError(context, 'Tutor profile details are not available.');
+      return;
+    }
+    final saved = await Navigator.push<bool>(
+      context,
+      smoothPageRoute<bool>(
+        context,
+        builder: (_) => EditTutorProfileScreen(tutor: tutor),
+      ),
+    );
+    if (saved == true) {
+      await _load();
+      if (mounted) showSuccess(context, 'Tutor profile updated successfully.');
+    }
+  }
+
   Future<void> _logout() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -9008,9 +9866,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SectionTitle('Profile actions'),
               const SizedBox(height: 8),
               _profileCard([
+                if (isTutor)
+                  _row(
+                    Icons.edit_outlined,
+                    'Edit Profile',
+                    onTap: _editTutorProfile,
+                  ),
                 _row(
                   Icons.edit_outlined,
-                  isTutor ? 'Edit tutor profile' : 'Edit student profile',
+                  isTutor ? 'Edit account details' : 'Edit student profile',
                   onTap: _edit,
                 ),
                 if (isTutor)
@@ -9432,6 +10296,7 @@ class _MainShellState extends State<MainShell> {
   String? _presetSubject;
   bool _searchVisited =
       false; // build SearchScreen (and call the API) on first visit
+  bool _reportsVisited = false;
   late final NotificationService _notificationService = NotificationService(
     tokenProvider: _notificationToken,
   );
@@ -9535,6 +10400,7 @@ class _MainShellState extends State<MainShell> {
           const BookingsScreen(),
           const ChatbotScreen(),
           const ProfileScreen(),
+          _reportsVisited ? const ReportsScreen() : const SizedBox.shrink(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -9546,6 +10412,7 @@ class _MainShellState extends State<MainShell> {
           setState(() {
             _tab = v;
             if (v == 1) _searchVisited = true;
+            if (v == 5) _reportsVisited = true;
           });
         },
         destinations: const [
@@ -9569,6 +10436,11 @@ class _MainShellState extends State<MainShell> {
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person),
             label: 'Profile',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.assessment_outlined),
+            selectedIcon: Icon(Icons.assessment),
+            label: 'Reports',
           ),
         ],
       ),

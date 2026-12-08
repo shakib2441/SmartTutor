@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#12324A">
+    <meta name="description" content="SmartTutor account dashboard">
+    <title>SmartTutor Dashboard</title>
+  </head>
+  <body>
+    <main id="login-screen" class="login-screen">
+      <section class="login-card" aria-labelledby="login-title">
+        <a class="brand" href="#" aria-label="SmartTutor dashboard home">
+          <span class="brand__mark" aria-hidden="true">S</span>
+          <span>SmartTutor</span>
+        </a>
+        <p class="eyebrow">YOUR LEARNING SPACE</p>
+        <h1 id="login-title">Welcome back</h1>
+        <p class="login-card__intro">Sign in with your existing SmartTutor account.</p>
+        <p id="login-message" class="notice notice--error" role="alert" hidden></p>
+        <form id="login-form" class="form">
+          <label class="field">
+            <span>Email or username</span>
+            <input name="identifier" type="text" autocomplete="username" required>
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <button class="button button--primary button--wide" type="submit">Sign in</button>
+        </form>
+        <p class="login-card__footnote">Your existing account and permissions are used.</p>
+      </section>
+    </main>
+
+    <div id="dashboard-shell" class="dashboard-shell" hidden>
+      <aside class="sidebar">
+        <a class="brand sidebar__brand" href="#" aria-label="SmartTutor dashboard">
+          <span class="brand__mark" aria-hidden="true">S</span>
+          <span>SmartTutor</span>
+        </a>
+        <p class="sidebar__label">WORKSPACE</p>
+        <nav id="main-nav" class="nav" aria-label="Dashboard sections">
+          <button class="nav__item is-active" type="button" data-view="overview">
+            <span class="nav__icon" aria-hidden="true">◫</span> Overview
+          </button>
+          <button class="nav__item" type="button" data-view="tutors">
+            <span class="nav__icon" aria-hidden="true">◇</span> Tutors
+          </button>
+          <button class="nav__item" type="button" data-view="students">
+            <span class="nav__icon" aria-hidden="true">○</span> Students
+          </button>
+          <button class="nav__item" type="button" data-view="reports">
+            <span class="nav__icon" aria-hidden="true">▤</span> PDF Reports
+          </button>
+        </nav>
+        <div class="sidebar__note">
+          <span class="sidebar__note-mark" aria-hidden="true">i</span>
+          <p>Data is loaded from your SmartTutor account and the live API.</p>
+        </div>
+      </aside>
+
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">SMARTTUTOR WORKSPACE</p>
+            <p id="page-title" class="topbar__title">Overview</p>
+          </div>
+          <div class="account">
+            <span id="user-avatar" class="avatar" aria-hidden="true">S</span>
+            <span class="account__details">
+              <strong id="user-name">Account</strong>
+              <span id="user-role">Member</span>
+            </span>
+            <button id="sign-out" class="button button--quiet" type="button">Sign out</button>
+          </div>
+        </header>
+        <main id="view" class="view" tabindex="-1"></main>
+      </section>
+    </div>
+
+    <dialog id="pdf-dialog" class="pdf-dialog" aria-label="PDF report preview">
+      <div class="pdf-dialog__bar">
+        <strong id="pdf-title">Report preview</strong>
+        <button id="close-pdf" class="button button--quiet" type="button">Close</button>
+      </div>
+      <iframe id="pdf-frame" title="PDF report"></iframe>
+    </dialog>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
